@@ -1,0 +1,10 @@
+{
+  "name": "coding-spellbook",
+  "version": "0.0.0",
+  "description": "Curated skills, agents and commands for Claude Code: the best item for each job from several open-source repos, with the evidence for each pick.",
+  "author": { "name": "rohansaphal97", "url": "https://github.com/rohansaphal97" },
+  "homepage": "https://github.com/rohansaphal97/coding-spellbook",
+  "repository": "https://github.com/rohansaphal97/coding-spellbook",
+  "license": "MIT",
+  "keywords": ["claude-code", "skills", "agents", "curated", "evals"]
+}

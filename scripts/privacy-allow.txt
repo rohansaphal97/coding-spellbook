@@ -1,0 +1,2 @@
+# Exact text that the privacy scan may ignore. One per line: "<text>  # reason".
+# Keep this short; every entry is public.
