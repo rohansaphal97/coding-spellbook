@@ -1,2 +1,4 @@
 # Exact text that the privacy scan may ignore. One per line: "<text>  # reason".
 # Keep this short; every entry is public.
+valid@email.com  # placeholder in ECC skills/python-testing/SKILL.md (upstream, unchanged)
+/Users/affoon  # ECC author's example path in skills/continuous-learning/SKILL.md (upstream, unchanged)

@@ -3,7 +3,8 @@
 
 Checks:
   - home folder paths (/home/<name>, /Users/<name>, C:\\Users\\<name>)
-  - email addresses, except GitHub noreply addresses and entries in scripts/privacy-allow.txt
+  - email addresses, except GitHub noreply addresses, example.com/.org/.net and entries in
+    scripts/privacy-allow.txt
   - Slack-style IDs (U0..., C0..., W0...)
   - private terms: one per line in the file that SPELLBOOK_PRIVATE_TERMS names, or in .private-terms
     (gitignored). Use it for names of private projects; the list itself never goes into the repo.
@@ -26,11 +27,12 @@ ALLOW_FILE = REPO / "scripts" / "privacy-allow.txt"
 
 PATTERNS = {
     "home path": re.compile(r"(/home/[A-Za-z][\w.-]*|/Users/[A-Za-z][\w.-]*|[A-Za-z]:\\\\?Users\\\\?[A-Za-z][\w.-]*)"),
-    "email": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    "email": re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     # Slack user, channel, DM, group and team IDs; a digit is required, so words such as CHANGELOG pass.
     "slack id": re.compile(r"\b[UCWDGT](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b"),
 }
-ALWAYS_OK = re.compile(r"(@users\.noreply\.github\.com|^noreply@anthropic\.com$|^noreply@github\.com$)")
+# example.com/.org/.net are reserved for examples (RFC 2606).
+ALWAYS_OK = re.compile(r"(@users\.noreply\.github\.com|@example\.(com|org|net)$|^noreply@anthropic\.com$|^noreply@github\.com$)")
 
 
 def git(*args: str) -> str:
