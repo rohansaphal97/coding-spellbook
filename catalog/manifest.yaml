@@ -2,7 +2,11 @@
 # changed is true (then change_reason says why). status: adopted | provisional (eval pending) | part (needed
 # by another item) | derived (built from upstream text) | own (written for this repo).
 # license: every upstream row takes the license of its source in sources.yaml (all MIT).
-# upstream_extra: more upstream files that a derived item joins after the first one, in order.
+# upstream_extra: more upstream files that a persona item joins after the first one, in order.
+# build: how scripts/build.py makes the item: copy (default for upstream rows), persona (header plus the
+#   upstream prompt texts), hooks (upstream hooks.json filtered to keep_hooks, plus register_hook entries of
+#   other items), hand (written in this repo; default for own rows). pending: a hand-written file that is
+#   not written yet; allowed only before v1.0.0.
 items:
 - id: ecc:skill:api-design
   source: everything-claude-code
@@ -200,12 +204,11 @@ items:
   executables:
   - path: skills/strategic-compact/suggest-compact.sh
     review: exclude
-    note: 'Reads a predictable /tmp file into bash arithmetic: another local user can run code. The .js hook replaces
-      it.'
+    note: 'Reads a predictable /tmp file into bash arithmetic: another local user can run code. The .js hook replaces it.'
   exclude_files:
   - skills/strategic-compact/suggest-compact.sh
-  change_reason: suggest-compact.sh left out (the script review found code execution through a predictable temp
-    file); the hook uses scripts/hooks/suggest-compact.js instead.
+  change_reason: suggest-compact.sh left out (the script review found code execution through a predictable temp file); the
+    hook uses scripts/hooks/suggest-compact.js instead.
 - id: ecc:skill:tdd-workflow
   source: everything-claude-code
   kind: skill
@@ -403,8 +406,8 @@ items:
   job: skill-authoring
   status: adopted
   changed: false
-  reason: 'Kept from the ECC plugin. Note: its optional --instincts flag and related-commands list name ECC instinct
-    commands and continuous-learning-v2, which the spellbook does not include.'
+  reason: 'Kept from the ECC plugin. Note: its optional --instincts flag and related-commands list name ECC instinct commands
+    and continuous-learning-v2, which the spellbook does not include.'
 - id: ecc:command:tdd
   source: everything-claude-code
   kind: command
@@ -449,12 +452,26 @@ items:
   job: hooks
   status: adopted
   changed: true
-  change_reason: 'Filtered to 6 hooks: tmux reminder, git push reminder, suggest-compact.js, post-edit-console-warn.js,
-    check-console-log.js, evaluate-session.js. Dropped after the 2026-12-25 script review: npx prettier and npx
-    tsc edit hooks (download and run npm packages without asking), the dev-server block (blocks its own suggested
-    fix), the .md/.txt write block (blocks normal files such as requirements.txt and CHANGELOG.md), the PR URL log
-    (reads a field Claude Code does not send). Also dropped: the build-analysis example and the session-memory hooks.'
+  change_reason: 'Filtered to 6 hooks: tmux reminder, git push reminder, suggest-compact.js, post-edit-console-warn.js, check-console-log.js,
+    evaluate-session.js. Dropped after the 2026-12-25 script review: npx prettier and npx tsc edit hooks (download and run
+    npm packages without asking), the dev-server block (blocks its own suggested fix), the .md/.txt write block (blocks normal
+    files such as requirements.txt and CHANGELOG.md), the PR URL log (reads a field Claude Code does not send). Also dropped:
+    the build-analysis example and the session-memory hooks.'
   reason: The ECC hooks that the catalog adopted.
+  build: hooks
+  keep_hooks:
+  - event: PreToolUse
+    description: Reminder to use tmux for long-running commands
+  - event: PreToolUse
+    description: Reminder before git push to review changes
+  - event: PreToolUse
+    description: Suggest manual compaction at logical intervals
+  - event: PostToolUse
+    description: Warn about console.log statements after edits
+  - event: Stop
+    description: Check for console.log in modified files after each response
+  - event: SessionEnd
+    description: Evaluate session for extractable patterns
 - id: ecc:script:suggest-compact
   source: everything-claude-code
   kind: script
@@ -595,8 +612,8 @@ items:
   executables:
   - path: skills/accessibility-engineering/scripts/audit-a11y.sh
     review: include
-    note: Downloads and runs pinned @axe-core/cli and pa11y with npx (their dependencies are not pinned) and loads
-      the target page; Claude asks before running it under normal Bash permissions.
+    note: Downloads and runs pinned @axe-core/cli and pa11y with npx (their dependencies are not pinned) and loads the target
+      page; Claude asks before running it under normal Bash permissions.
 - id: addy:agent:accessibility-auditor
   source: addyosmani-agent-skills
   kind: agent
@@ -743,11 +760,15 @@ items:
   job: persona-product-manager
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
-    upstream, upstream_extra.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order upstream,
+    upstream_extra.
   reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
   upstream_extra:
   - skills/spec-driven-development/SKILL.md
+  build: persona
+  persona:
+    model: opus
+    access: read
 - id: persona:tech-writer
   source: addyosmani-agent-skills
   kind: agent
@@ -758,6 +779,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: haiku
+    access: edit
 - id: persona:security-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -768,6 +793,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: opus
+    access: read
 - id: persona:qa-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -778,6 +807,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
 - id: persona:researcher
   source: addyosmani-agent-skills
   kind: agent
@@ -788,6 +821,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: sonnet
+    access: read
 - id: persona:software-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -796,11 +833,15 @@ items:
   job: persona-software-engineer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
-    upstream, upstream_extra.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order upstream,
+    upstream_extra.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
   upstream_extra:
   - skills/api-and-interface-design/SKILL.md
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
 - id: persona:maintainer
   source: addyosmani-agent-skills
   kind: agent
@@ -809,11 +850,15 @@ items:
   job: persona-maintainer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
-    upstream, upstream_extra.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order upstream,
+    upstream_extra.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
   upstream_extra:
   - skills/deprecation-and-migration/SKILL.md
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
 - id: persona:design-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -824,6 +869,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
 - id: persona:performance-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -834,6 +883,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
 - id: persona:devops-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -842,13 +895,19 @@ items:
   job: persona-devops-engineer
   status: provisional
   changed: true
-  change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added;
-    the upstream prompt texts follow unchanged, joined in the order upstream, upstream_extra.
-  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Provisional prompt; the
-    deploy/CI-CD eval picks the final prompt from three candidates (Addy CI/CD + shipping, the same + observability,
-    ECC deployment + docker).
+  change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added; the upstream
+    prompt texts follow unchanged, joined in the order upstream, upstream_extra.
+  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Provisional prompt; the deploy/CI-CD
+    eval picks the final prompt from three candidates (Addy CI/CD + shipping, the same + observability, ECC deployment + docker).
   upstream_extra:
   - skills/shipping-and-launch/SKILL.md
+  build: persona
+  persona:
+    model: sonnet
+    access: edit
+    role_note: You may not change CI workflow files (.github/workflows/*) or systemd unit files (deploy/systemd/*, *.service,
+      *.timer). When a task needs such a change, show the user the full proposed file and a short reason, and let the user
+      apply it.
 - id: persona:code-reviewer
   source: everything-claude-code
   kind: agent
@@ -859,6 +918,10 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  build: persona
+  persona:
+    model: sonnet
+    access: read
 - id: persona:ml-engineer
   source: own
   kind: agent
@@ -868,6 +931,7 @@ items:
   status: own
   changed: false
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  pending: brought in and made general in phase 4
 - id: own:agent:verifier
   source: own
   kind: agent
@@ -877,6 +941,7 @@ items:
   status: own
   changed: false
   reason: Independent check of finished work.
+  pending: brought in and made general in phase 4
 - id: own:hook:verify-gate
   source: own
   kind: hook
@@ -889,8 +954,15 @@ items:
   executables:
   - path: hooks/verify_gate.py
     review: include
-    note: Reads the session transcript and asks Claude to start the verifier after file changes; no file writes,
-      network or subprocesses; fails open. Costs extra tokens on turns with changes.
+    note: Reads the session transcript and asks Claude to start the verifier after file changes; no file writes, network or
+      subprocesses; fails open. Costs extra tokens on turns with changes.
+  pending: brought in and made general in phase 4
+  register_hook:
+    event: Stop
+    matcher: '*'
+    command: python3 "${CLAUDE_PLUGIN_ROOT}/hooks/verify_gate.py"
+    timeout: 10
+    description: Ask for the coding-spellbook:verifier agent after a turn that changed files
 - id: own:command:recap
   source: own
   kind: command
@@ -900,6 +972,7 @@ items:
   status: own
   changed: false
   reason: Re-explain the last work plainly.
+  pending: brought in and made general in phase 4
 - id: own:rules:ste-writing
   source: own
   kind: rules
@@ -909,6 +982,7 @@ items:
   status: own
   changed: false
   reason: ASD-STE100 writing and explaining rules.
+  pending: brought in and made general in phase 4
 - id: derived:rules:principles
   source: cursor-pstack
   kind: rules
@@ -934,8 +1008,8 @@ items:
   job: engineering-principles
   status: derived
   changed: true
-  change_reason: 17 of the 24 principle skills rewritten as one short rules file; never-block-on-the-human is limited
-    to reversible work (user decision 2026-12-25). The 7 in left_out are not used.
+  change_reason: 17 of the 24 principle skills rewritten as one short rules file; never-block-on-the-human is limited to reversible
+    work (user decision 2026-12-25). The 7 in left_out are not used.
   reason: Always-on short rules cost less than 17 skills.
   left_out:
   - exhaust-the-design-space
@@ -945,3 +1019,5 @@ items:
   - foundational-thinking
   - type-system-discipline
   - build-the-lever
+  build: hand
+  pending: written in phase 4

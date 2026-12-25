@@ -2,9 +2,43 @@
   "name": "coding-spellbook",
   "version": "0.0.0",
   "description": "Curated skills, agents and commands for Claude Code: the best item for each job from several open-source repos, with the evidence for each pick.",
-  "author": { "name": "rohansaphal97", "url": "https://github.com/rohansaphal97" },
+  "author": {
+    "name": "rohansaphal97",
+    "url": "https://github.com/rohansaphal97"
+  },
   "homepage": "https://github.com/rohansaphal97/coding-spellbook",
   "repository": "https://github.com/rohansaphal97/coding-spellbook",
   "license": "MIT",
-  "keywords": ["claude-code", "skills", "agents", "curated", "evals"]
+  "keywords": [
+    "claude-code",
+    "skills",
+    "agents",
+    "curated",
+    "evals"
+  ],
+  "agents": [
+    "./agents/accessibility-auditor.md",
+    "./agents/architect.md",
+    "./agents/build-error-resolver.md",
+    "./agents/code-reviewer.md",
+    "./agents/database-reviewer.md",
+    "./agents/doc-updater.md",
+    "./agents/e2e-runner.md",
+    "./agents/persona-code-reviewer.md",
+    "./agents/persona-design-engineer.md",
+    "./agents/persona-devops-engineer.md",
+    "./agents/persona-maintainer.md",
+    "./agents/persona-performance-engineer.md",
+    "./agents/persona-product-manager.md",
+    "./agents/persona-qa-engineer.md",
+    "./agents/persona-researcher.md",
+    "./agents/persona-security-engineer.md",
+    "./agents/persona-software-engineer.md",
+    "./agents/persona-tech-writer.md",
+    "./agents/planner.md",
+    "./agents/python-reviewer.md",
+    "./agents/refactor-cleaner.md",
+    "./agents/security-reviewer.md",
+    "./agents/tdd-guide.md"
+  ]
 }

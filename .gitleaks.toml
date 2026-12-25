@@ -1,0 +1,16 @@
+# gitleaks settings for scripts/check.sh and CI. The default rules stay on.
+[extend]
+useDefault = true
+
+# cache/ holds the upstream checkouts that the build reads; it is not part of the repo (see .gitignore).
+[[allowlists]]
+description = "upstream cache, not tracked"
+paths = ['''^cache/''']
+
+# A placeholder key in an upstream documentation example. The file is copied unchanged from its pinned
+# commit, so it cannot be edited here. Only this exact string in this exact file is allowed.
+[[allowlists]]
+description = "example key in ECC api-design skill"
+condition = "AND"
+paths = ['''^skills/api-design/SKILL\.md$''']
+regexes = ['''sk_live_abc123''']

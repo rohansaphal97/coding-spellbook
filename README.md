@@ -7,12 +7,22 @@ several open-source repos, copied unchanged from a pinned commit, with the evide
 
 This is an independent project. It is not made or supported by Anthropic.
 
+## Build
+
+    python3 scripts/build.py --fetch    # first time: clone each source at its pinned commit into ./cache
+    python3 scripts/build.py            # write the plugin files from catalog/manifest.yaml
+
+The build copies each item from its pinned commit, byte for byte, unless the manifest marks it as changed
+and says why. It writes NOTICE and the agents list in `.claude-plugin/plugin.json`. The built files are
+committed, so the plugin installs straight from git. Do not edit them by hand: change the manifest and build
+again. `python3 scripts/build.py --check` fails when the files and the manifest do not match.
+
 ## Checks
 
     bash scripts/check.sh
 
-The checks validate the plugin files, scan all files and the git history for personal data, and scan for
-secrets with [gitleaks](https://github.com/gitleaks/gitleaks). CI runs the same checks on every push.
+The checks validate the plugin files, run the build check and the unit tests, scan all files and the git
+history for personal data, and scan for secrets with [gitleaks](https://github.com/gitleaks/gitleaks). CI runs the same checks on every push.
 
 The private-terms check reads its list from a local file that git ignores (`.private-terms`, or the file in
 `SPELLBOOK_PRIVATE_TERMS`). CI checks those terms only when the optional repo secret `SPELLBOOK_PRIVATE_TERMS`
@@ -21,4 +31,4 @@ is set, so run `scripts/check.sh` locally before you push.
 ## License
 
 MIT for the files written for this repo (see LICENSE). Items copied from other repos keep their own licenses;
-NOTICE will list each one.
+NOTICE lists each one.

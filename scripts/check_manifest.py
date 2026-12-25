@@ -3,6 +3,8 @@
 
 - every item has the required fields and a known source, kind and status
 - changed items have a change_reason; no two items write the same dest
+- the build method fits the row (persona/hooks/hand rows from upstream are marked changed; only hand
+  rows may be pending)
 - every executable has review "include" or "exclude" (never "pending"), lies inside the item's upstream
   folder, and an excluded one is also in exclude_files
 Usage: python3 scripts/check_manifest.py   (exit 1 on any problem)
@@ -17,6 +19,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 KINDS = {"skill", "agent", "command", "hooks", "hook", "script", "rules"}
+BUILDS = {"copy", "persona", "hooks", "hand"}
 STATUS = {"adopted", "provisional", "part", "derived", "own"}
 REQUIRED = ("id", "source", "kind", "dest", "job", "status", "changed", "reason")
 
@@ -40,6 +43,17 @@ def problems() -> list[str]:
             out.append(f"{name}: unknown kind {it.get('kind')}")
         if it.get("status") not in STATUS:
             out.append(f"{name}: unknown status {it.get('status')}")
+        how = it.get("build") or ("hand" if it.get("source") == "own" else "copy")
+        if how not in BUILDS:
+            out.append(f"{name}: unknown build {how}")
+        if it.get("pending") and how != "hand":
+            out.append(f"{name}: only hand-written items may be pending")
+        if how in ("persona", "hooks", "hand") and it.get("source") != "own" and not it.get("changed"):
+            out.append(f"{name}: build {how} changes the upstream text, so changed must be true")
+        if how == "persona" and (it.get("persona") or {}).get("access") not in ("read", "edit"):
+            out.append(f"{name}: persona.access must be read or edit")
+        if how == "hooks" and not it.get("keep_hooks"):
+            out.append(f"{name}: build hooks needs keep_hooks")
         if it.get("changed") and not it.get("change_reason"):
             out.append(f"{name}: changed without change_reason")
         if name in ids:
