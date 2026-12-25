@@ -834,6 +834,21 @@ items:
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:devops-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/ci-cd-and-automation/SKILL.md
+  dest: agents/persona-devops-engineer.md
+  job: persona-devops-engineer
+  status: provisional
+  changed: true
+  change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added;
+    the upstream prompt texts follow unchanged, joined in the order upstream, upstream_extra.
+  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Provisional prompt; the
+    deploy/CI-CD eval picks the final prompt from three candidates (Addy CI/CD + shipping, the same + observability,
+    ECC deployment + docker).
+  upstream_extra:
+  - skills/shipping-and-launch/SKILL.md
 - id: persona:code-reviewer
   source: everything-claude-code
   kind: agent
