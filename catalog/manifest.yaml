@@ -1,0 +1,886 @@
+# What the plugin contains: one row per item. scripts/build.py copies each upstream item unchanged unless
+# changed is true (then change_reason says why). status: adopted | provisional (eval pending) | part (needed
+# by another item) | derived (built from upstream text) | own (written for this repo).
+items:
+- id: ecc:skill:api-design
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/api-design/
+  dest: skills/api-design/
+  job: api-design
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:skill:backend-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/backend-patterns/
+  dest: skills/backend-patterns/
+  job: api-design
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:skill:coding-standards
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/coding-standards/
+  dest: skills/coding-standards/
+  job: coding-standards
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:content-hash-cache-pattern
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/content-hash-cache-pattern/
+  dest: skills/content-hash-cache-pattern/
+  job: caching
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:continuous-learning
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/continuous-learning/
+  dest: skills/continuous-learning/
+  job: learning-from-sessions
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+  executables:
+  - path: skills/continuous-learning/evaluate-session.sh
+    review: include
+    note: Counts user messages in the transcript and prints a reminder; creates ~/.claude/skills/learned/.
+- id: ecc:skill:cost-aware-llm-pipeline
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/cost-aware-llm-pipeline/
+  dest: skills/cost-aware-llm-pipeline/
+  job: llm-cost
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:database-migrations
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/database-migrations/
+  dest: skills/database-migrations/
+  job: database-migrations
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:deployment-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/deployment-patterns/
+  dest: skills/deployment-patterns/
+  job: deploy-ci-cd
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:skill:docker-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/docker-patterns/
+  dest: skills/docker-patterns/
+  job: deploy-ci-cd
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:skill:e2e-testing
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/e2e-testing/
+  dest: skills/e2e-testing/
+  job: end-to-end-testing
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:eval-harness
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/eval-harness/
+  dest: skills/eval-harness/
+  job: llm-evals
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:frontend-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/frontend-patterns/
+  dest: skills/frontend-patterns/
+  job: frontend
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:iterative-retrieval
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/iterative-retrieval/
+  dest: skills/iterative-retrieval/
+  job: context-retrieval
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:postgres-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/postgres-patterns/
+  dest: skills/postgres-patterns/
+  job: database
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:python-patterns
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/python-patterns/
+  dest: skills/python-patterns/
+  job: python
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:python-testing
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/python-testing/
+  dest: skills/python-testing/
+  job: test-driven-development
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:skill:regex-vs-llm-structured-text
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/regex-vs-llm-structured-text/
+  dest: skills/regex-vs-llm-structured-text/
+  job: text-parsing
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:search-first
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/search-first/
+  dest: skills/search-first/
+  job: research-before-coding
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:security-review
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/security-review/
+  dest: skills/security-review/
+  job: code-security-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:security-scan
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/security-scan/
+  dest: skills/security-scan/
+  job: config-security-scan
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:skill:strategic-compact
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/strategic-compact/
+  dest: skills/strategic-compact/
+  job: context-compaction
+  status: adopted
+  changed: true
+  reason: Kept from the ECC plugin.
+  executables:
+  - path: skills/strategic-compact/suggest-compact.sh
+    review: exclude
+    note: 'Reads a predictable /tmp file into bash arithmetic: another local user can run code. The .js hook replaces
+      it.'
+  exclude_files:
+  - skills/strategic-compact/suggest-compact.sh
+  change_reason: suggest-compact.sh left out (the script review found code execution through a predictable temp
+    file); the hook uses scripts/hooks/suggest-compact.js instead.
+- id: ecc:skill:tdd-workflow
+  source: everything-claude-code
+  kind: skill
+  upstream: skills/tdd-workflow/
+  dest: skills/tdd-workflow/
+  job: test-driven-development
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:agent:architect
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/architect.md
+  dest: agents/architect.md
+  job: architecture
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:build-error-resolver
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/build-error-resolver.md
+  dest: agents/build-error-resolver.md
+  job: build-error-fix
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:code-reviewer
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/code-reviewer.md
+  dest: agents/code-reviewer.md
+  job: branch-code-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:database-reviewer
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/database-reviewer.md
+  dest: agents/database-reviewer.md
+  job: database
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:doc-updater
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/doc-updater.md
+  dest: agents/doc-updater.md
+  job: docs-update
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:e2e-runner
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/e2e-runner.md
+  dest: agents/e2e-runner.md
+  job: end-to-end-testing
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:planner
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/planner.md
+  dest: agents/planner.md
+  job: implementation-planning
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:agent:python-reviewer
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/python-reviewer.md
+  dest: agents/python-reviewer.md
+  job: python-code-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:refactor-cleaner
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/refactor-cleaner.md
+  dest: agents/refactor-cleaner.md
+  job: dead-code-cleanup
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:security-reviewer
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/security-reviewer.md
+  dest: agents/security-reviewer.md
+  job: code-security-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:agent:tdd-guide
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/tdd-guide.md
+  dest: agents/tdd-guide.md
+  job: test-driven-development
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:command:build-fix
+  source: everything-claude-code
+  kind: command
+  upstream: commands/build-fix.md
+  dest: commands/build-fix.md
+  job: build-error-fix
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:code-review
+  source: everything-claude-code
+  kind: command
+  upstream: commands/code-review.md
+  dest: commands/code-review.md
+  job: branch-code-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:e2e
+  source: everything-claude-code
+  kind: command
+  upstream: commands/e2e.md
+  dest: commands/e2e.md
+  job: end-to-end-testing
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:eval
+  source: everything-claude-code
+  kind: command
+  upstream: commands/eval.md
+  dest: commands/eval.md
+  job: llm-evals
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:learn
+  source: everything-claude-code
+  kind: command
+  upstream: commands/learn.md
+  dest: commands/learn.md
+  job: learning-from-sessions
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:orchestrate
+  source: everything-claude-code
+  kind: command
+  upstream: commands/orchestrate.md
+  dest: commands/orchestrate.md
+  job: multi-agent-workflow
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:plan
+  source: everything-claude-code
+  kind: command
+  upstream: commands/plan.md
+  dest: commands/plan.md
+  job: implementation-planning
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:command:python-review
+  source: everything-claude-code
+  kind: command
+  upstream: commands/python-review.md
+  dest: commands/python-review.md
+  job: python-code-review
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:refactor-clean
+  source: everything-claude-code
+  kind: command
+  upstream: commands/refactor-clean.md
+  dest: commands/refactor-clean.md
+  job: dead-code-cleanup
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:skill-create
+  source: everything-claude-code
+  kind: command
+  upstream: commands/skill-create.md
+  dest: commands/skill-create.md
+  job: skill-authoring
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:tdd
+  source: everything-claude-code
+  kind: command
+  upstream: commands/tdd.md
+  dest: commands/tdd.md
+  job: test-driven-development
+  status: provisional
+  changed: false
+  reason: Kept from the ECC plugin. Eval pending for this job.
+- id: ecc:command:test-coverage
+  source: everything-claude-code
+  kind: command
+  upstream: commands/test-coverage.md
+  dest: commands/test-coverage.md
+  job: test-coverage
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:update-codemaps
+  source: everything-claude-code
+  kind: command
+  upstream: commands/update-codemaps.md
+  dest: commands/update-codemaps.md
+  job: docs-update
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:command:update-docs
+  source: everything-claude-code
+  kind: command
+  upstream: commands/update-docs.md
+  dest: commands/update-docs.md
+  job: docs-update
+  status: adopted
+  changed: false
+  reason: Kept from the ECC plugin.
+- id: ecc:hooks
+  source: everything-claude-code
+  kind: hooks
+  upstream: hooks/hooks.json
+  dest: hooks/hooks.json
+  job: hooks
+  status: adopted
+  changed: true
+  change_reason: 'Filtered to 6 hooks: tmux reminder, git push reminder, suggest-compact.js, post-edit-console-warn.js,
+    check-console-log.js, evaluate-session.js. Dropped after the 2026-12-25 script review: npx prettier and npx
+    tsc edit hooks (download and run npm packages without asking), the dev-server block (blocks its own suggested
+    fix), the .md/.txt write block (blocks normal files such as requirements.txt and CHANGELOG.md), the PR URL log
+    (reads a field Claude Code does not send). Also dropped: the build-analysis example and the session-memory hooks.'
+  reason: The ECC hooks that the catalog adopted.
+- id: ecc:script:suggest-compact
+  source: everything-claude-code
+  kind: script
+  upstream: scripts/hooks/suggest-compact.js
+  dest: scripts/hooks/suggest-compact.js
+  job: hooks
+  status: part
+  changed: false
+  reason: Called by an adopted hook.
+  executables:
+  - path: scripts/hooks/suggest-compact.js
+    review: include
+    note: Counts tool calls in a temp file and suggests /compact. No network.
+- id: ecc:script:post-edit-console-warn
+  source: everything-claude-code
+  kind: script
+  upstream: scripts/hooks/post-edit-console-warn.js
+  dest: scripts/hooks/post-edit-console-warn.js
+  job: hooks
+  status: part
+  changed: false
+  reason: Called by an adopted hook.
+  executables:
+  - path: scripts/hooks/post-edit-console-warn.js
+    review: include
+    note: 'Read-only: warns about console.log in the edited file.'
+- id: ecc:script:check-console-log
+  source: everything-claude-code
+  kind: script
+  upstream: scripts/hooks/check-console-log.js
+  dest: scripts/hooks/check-console-log.js
+  job: hooks
+  status: part
+  changed: false
+  reason: Called by an adopted hook.
+  executables:
+  - path: scripts/hooks/check-console-log.js
+    review: include
+    note: Runs fixed git commands and warns about console.log in modified files.
+- id: ecc:script:evaluate-session
+  source: everything-claude-code
+  kind: script
+  upstream: scripts/hooks/evaluate-session.js
+  dest: scripts/hooks/evaluate-session.js
+  job: hooks
+  status: part
+  changed: false
+  reason: Called by an adopted hook.
+  executables:
+  - path: scripts/hooks/evaluate-session.js
+    review: include
+    note: Node version of the session counter; reads the transcript and skills/continuous-learning/config.json.
+- id: ecc:script:lib-utils
+  source: everything-claude-code
+  kind: script
+  upstream: scripts/lib/utils.js
+  dest: scripts/lib/utils.js
+  job: hooks
+  status: part
+  changed: false
+  reason: Required by the hook scripts.
+  executables:
+  - path: scripts/lib/utils.js
+    review: include
+    note: Shared helpers; runCommand uses a shell, but the kept hooks pass only fixed strings. No network.
+- id: addy:skill:code-simplification
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/code-simplification/
+  dest: skills/code-simplification/
+  job: code-simplification
+  status: adopted
+  changed: false
+  reason: 'Persona eval: 0.97 against ECC refactor-cleaner 0.88 (1 harmful run).'
+- id: addy:skill:documentation-and-adrs
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/documentation-and-adrs/
+  dest: skills/documentation-and-adrs/
+  job: decision-records
+  status: adopted
+  changed: false
+  reason: Records decisions and finds doc drift; ECC doc-updater does codemaps.
+- id: addy:skill:frontend-ui-engineering
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/frontend-ui-engineering/
+  dest: skills/frontend-ui-engineering/
+  job: frontend-ui-quality
+  status: adopted
+  changed: false
+  reason: UI quality and access; ECC frontend-patterns covers React code.
+- id: addy:skill:performance-optimization
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/performance-optimization/
+  dest: skills/performance-optimization/
+  job: performance
+  status: adopted
+  changed: false
+  reason: No ECC option. Top persona-eval score (0.94), tied within noise.
+- id: addy:skill:debugging-and-error-recovery
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/debugging-and-error-recovery/
+  dest: skills/debugging-and-error-recovery/
+  job: debugging
+  status: provisional
+  changed: false
+  reason: 'Gap: no installed skill covers general debugging. Eval pending.'
+- id: addy:skill:deprecation-and-migration
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/deprecation-and-migration/
+  dest: skills/deprecation-and-migration/
+  job: deprecation
+  status: adopted
+  changed: false
+  reason: 'Gap: removing old APIs safely.'
+- id: addy:skill:observability-and-instrumentation
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/observability-and-instrumentation/
+  dest: skills/observability-and-instrumentation/
+  job: observability
+  status: adopted
+  changed: false
+  reason: 'Gap: logs, metrics and traces.'
+- id: addy:skill:accessibility-engineering
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/accessibility-engineering/
+  dest: skills/accessibility-engineering/
+  job: accessibility
+  status: adopted
+  changed: false
+  reason: 'Gap: WCAG checks.'
+  executables:
+  - path: skills/accessibility-engineering/scripts/audit-a11y.sh
+    review: include
+    note: Downloads and runs pinned @axe-core/cli and pa11y with npx (their dependencies are not pinned) and loads
+      the target page; Claude asks before running it under normal Bash permissions.
+- id: addy:skill:git-workflow-and-versioning
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/git-workflow-and-versioning/
+  dest: skills/git-workflow-and-versioning/
+  job: git-workflow
+  status: adopted
+  changed: false
+  reason: 'Gap: git workflow beyond short rules.'
+- id: addy:skill:constraint-driven-development
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/constraint-driven-development/
+  dest: skills/constraint-driven-development/
+  job: quality-bar
+  status: adopted
+  changed: false
+  reason: Writes a project quality bar that agents must keep.
+  executables:
+  - path: skills/constraint-driven-development/scripts/quality-gate.mjs
+    review: include
+    note: 'Read-only: reads a scan report and sets the exit code. No network.'
+- id: addy:skill:idea-refine
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/idea-refine/
+  dest: skills/idea-refine/
+  job: idea-refinement
+  status: adopted
+  changed: false
+  reason: Turns a rough idea into a clear concept.
+  executables:
+  - path: skills/idea-refine/scripts/idea-refine.sh
+    review: include
+    note: Creates docs/ideas in the current folder. No other effects.
+- id: addy:skill:interview-me
+  source: addyosmani-agent-skills
+  kind: skill
+  upstream: skills/interview-me/
+  dest: skills/interview-me/
+  job: requirements-interview
+  status: adopted
+  changed: false
+  reason: Asks one question at a time to find what the user wants.
+- id: pstack:skill:technical-writing
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/technical-writing/
+  dest: skills/technical-writing/
+  job: technical-writing
+  status: adopted
+  changed: false
+  reason: Layered standard with STE instruction rules.
+- id: pstack:skill:benchmark-checklist
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/benchmark-checklist/
+  dest: skills/benchmark-checklist/
+  job: performance-measurement
+  status: adopted
+  changed: false
+  reason: Checks that a performance measurement is sound.
+- id: pstack:skill:how
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/how/
+  dest: skills/how/
+  job: code-explanation
+  status: adopted
+  changed: false
+  reason: Explains how code works before a change.
+- id: pstack:skill:why
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/why/
+  dest: skills/why/
+  job: design-rationale
+  status: adopted
+  changed: false
+  reason: Explains why code is the way it is.
+- id: pstack:skill:show-me-your-work
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/show-me-your-work/
+  dest: skills/show-me-your-work/
+  job: decision-log
+  status: adopted
+  changed: false
+  reason: A decision log for long unattended runs.
+  executables:
+  - path: skills/show-me-your-work/scripts/log.sh
+    review: include
+    note: Appends a row to a TSV log at the given path; escapes spreadsheet formulas. No network.
+- id: pstack:skill:sharpen
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/sharpen/
+  dest: skills/sharpen/
+  job: prompt-sharpening
+  status: adopted
+  changed: false
+  reason: Makes a task prompt deeper before work starts.
+- id: pstack:skill:unslop
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/unslop/
+  dest: skills/unslop/
+  job: writing-cleanup
+  status: adopted
+  changed: false
+  reason: Removes AI-style padding from writing.
+- id: pstack:skill:typescript-best-practices
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/typescript-best-practices/
+  dest: skills/typescript-best-practices/
+  job: typescript
+  status: adopted
+  changed: false
+  reason: TypeScript patterns for frontend work.
+- id: shadcn:skill:improve
+  source: shadcn-improve
+  kind: skill
+  upstream: skills/improve/
+  dest: skills/improve/
+  job: codebase-audit
+  status: adopted
+  changed: false
+  reason: Read-only codebase audit that writes plans for other agents.
+- id: persona:product-manager
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/planning-and-task-breakdown/SKILL.md
+  dest: agents/persona-product-manager.md
+  job: persona-product-manager
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+- id: persona:tech-writer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/documentation-and-adrs/SKILL.md
+  dest: agents/persona-tech-writer.md
+  job: persona-tech-writer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:security-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: agents/security-auditor.md
+  dest: agents/persona-security-engineer.md
+  job: persona-security-engineer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+- id: persona:qa-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: agents/test-engineer.md
+  dest: agents/persona-qa-engineer.md
+  job: persona-qa-engineer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:researcher
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/source-driven-development/SKILL.md
+  dest: agents/persona-researcher.md
+  job: persona-researcher
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+- id: persona:software-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/incremental-implementation/SKILL.md
+  dest: agents/persona-software-engineer.md
+  job: persona-software-engineer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:maintainer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/code-simplification/SKILL.md
+  dest: agents/persona-maintainer.md
+  job: persona-maintainer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:design-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/frontend-ui-engineering/SKILL.md
+  dest: agents/persona-design-engineer.md
+  job: persona-design-engineer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:performance-engineer
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: skills/performance-optimization/SKILL.md
+  dest: agents/persona-performance-engineer.md
+  job: persona-performance-engineer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: persona:code-reviewer
+  source: everything-claude-code
+  kind: agent
+  upstream: agents/code-reviewer.md
+  dest: agents/persona-code-reviewer.md
+  job: persona-code-reviewer
+  status: derived
+  changed: true
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+- id: persona:ml-engineer
+  source: own
+  kind: agent
+  upstream: null
+  dest: agents/persona-ml-engineer.md
+  job: persona-ml-engineer
+  status: own
+  changed: false
+  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+- id: own:agent:verifier
+  source: own
+  kind: agent
+  upstream: null
+  dest: agents/verifier.md
+  job: work-verification
+  status: own
+  changed: false
+  reason: Independent check of finished work.
+- id: own:hook:verify-gate
+  source: own
+  kind: hook
+  upstream: null
+  dest: hooks/verify_gate.py
+  job: work-verification
+  status: own
+  changed: false
+  reason: Stop hook that asks for the verifier after file changes.
+  executables:
+  - path: hooks/verify_gate.py
+    review: include
+    note: Reads the session transcript and asks Claude to start the verifier after file changes; no file writes,
+      network or subprocesses; fails open. Costs extra tokens on turns with changes.
+- id: own:command:recap
+  source: own
+  kind: command
+  upstream: null
+  dest: commands/recap.md
+  job: plain-language-recap
+  status: own
+  changed: false
+  reason: Re-explain the last work plainly.
+- id: own:rules:ste-writing
+  source: own
+  kind: rules
+  upstream: null
+  dest: rules/ste-writing.md
+  job: writing-style
+  status: own
+  changed: false
+  reason: ASD-STE100 writing and explaining rules.
+- id: derived:rules:principles
+  source: cursor-pstack
+  kind: rules
+  upstream: skills/principle-*/
+  dest: rules/principles.md
+  job: engineering-principles
+  status: derived
+  changed: true
+  change_reason: 17 principle skills rewritten as one short rules file; never-block-on-the-human is limited to reversible
+    work.
+  reason: Always-on short rules cost less than 17 skills.

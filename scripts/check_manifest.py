@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Check catalog/manifest.yaml and catalog/sources.yaml for shape errors.
+
+- every item has the required fields and a known source, kind and status
+- changed items have a change_reason; no two items write the same dest
+- every executable has review "include" or "exclude" (never "pending")
+Usage: python3 scripts/check_manifest.py   (exit 1 on any problem)
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parent.parent
+KINDS = {"skill", "agent", "command", "hooks", "hook", "script", "rules"}
+STATUS = {"adopted", "provisional", "part", "derived", "own"}
+REQUIRED = ("id", "source", "kind", "dest", "job", "status", "changed", "reason")
+
+
+def problems() -> list[str]:
+    sources = yaml.safe_load((REPO / "catalog" / "sources.yaml").read_text(encoding="utf-8"))["sources"]
+    items = yaml.safe_load((REPO / "catalog" / "manifest.yaml").read_text(encoding="utf-8"))["items"]
+    out, ids, dests = [], set(), set()
+    for s, meta in sources.items():
+        for k in ("url", "commit", "license", "license_file"):
+            if not meta.get(k):
+                out.append(f"source {s}: missing {k}")
+        if meta.get("license") != "MIT":
+            out.append(f"source {s}: license is {meta.get('license')}, not MIT")
+    for it in items:
+        name = it.get("id", "?")
+        out += [f"{name}: missing {k}" for k in REQUIRED if k not in it]
+        if it.get("source") not in sources and it.get("source") != "own":
+            out.append(f"{name}: unknown source {it.get('source')}")
+        if it.get("kind") not in KINDS:
+            out.append(f"{name}: unknown kind {it.get('kind')}")
+        if it.get("status") not in STATUS:
+            out.append(f"{name}: unknown status {it.get('status')}")
+        if it.get("changed") and not it.get("change_reason"):
+            out.append(f"{name}: changed without change_reason")
+        if name in ids:
+            out.append(f"{name}: duplicate id")
+        if it.get("dest") in dests:
+            out.append(f"{name}: duplicate dest {it.get('dest')}")
+        ids.add(name)
+        dests.add(it.get("dest"))
+        for ex in it.get("executables", []):
+            if ex.get("review") not in ("include", "exclude"):
+                out.append(f"{name}: {ex.get('path')} not reviewed")
+            if not ex.get("note"):
+                out.append(f"{name}: {ex.get('path')} review has no note")
+    return out
+
+
+def main() -> int:
+    found = problems()
+    for p in found:
+        print(p)
+    print(f"manifest check: {len(found)} problem(s)")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

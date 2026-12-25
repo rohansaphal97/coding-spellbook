@@ -3,6 +3,7 @@
 #   1. plugin manifests are valid JSON
 #   2. privacy scan (files, history, commit emails)
 #   3. secret scan with gitleaks (files and history), if gitleaks is installed
+#   4. manifest shape and script reviews
 #   (phase 3 adds: scripts/build.py --check)
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +27,9 @@ if [[ -n "$GITLEAKS" ]]; then
 else
   fail "gitleaks is not installed (set GITLEAKS=/path/to/gitleaks)"
 fi
+
+echo "== 4. manifest"
+python3 scripts/check_manifest.py || fail "manifest problems"
 
 [[ $problems -eq 0 ]] && echo "check.sh: all checks passed" || echo "check.sh: $problems problem(s)"
 exit $(( problems > 0 ))
