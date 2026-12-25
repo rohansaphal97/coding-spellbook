@@ -1,6 +1,7 @@
 {
   "name": "coding-spellbook",
   "owner": { "name": "rohansaphal97" },
+  "description": "The coding-spellbook plugin: curated skills, agents and commands for Claude Code.",
   "plugins": [
     {
       "name": "coding-spellbook",

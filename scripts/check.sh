@@ -23,8 +23,6 @@ GITLEAKS="${GITLEAKS:-$(command -v gitleaks || true)}"
 if [[ -n "$GITLEAKS" ]]; then
   "$GITLEAKS" git --redact --no-banner . && echo "ok    no secrets in history" || fail "gitleaks found a secret"
   "$GITLEAKS" dir --redact --no-banner . && echo "ok    no secrets in files" || fail "gitleaks found a secret"
-elif [[ -n "${CI:-}" ]]; then
-  echo "skip  gitleaks runs as its own CI step"
 else
   fail "gitleaks is not installed (set GITLEAKS=/path/to/gitleaks)"
 fi

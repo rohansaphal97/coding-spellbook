@@ -23,18 +23,20 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 ALLOW_FILE = REPO / "scripts" / "privacy-allow.txt"
-SELF = "scripts/privacy_scan.py"  # this file holds the patterns as text
 
 PATTERNS = {
-    "home path": re.compile(r"(/home/[a-z][\w.-]*|/Users/[A-Za-z][\w.-]*|[A-Za-z]:\\\\?Users\\\\?[A-Za-z][\w.-]*)"),
+    "home path": re.compile(r"(/home/[A-Za-z][\w.-]*|/Users/[A-Za-z][\w.-]*|[A-Za-z]:\\\\?Users\\\\?[A-Za-z][\w.-]*)"),
     "email": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
-    "slack id": re.compile(r"\b[UCW]0[A-Z0-9]{8,10}\b"),
+    # Slack user, channel, DM, group and team IDs; a digit is required, so words such as CHANGELOG pass.
+    "slack id": re.compile(r"\b[UCWDGT](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b"),
 }
 ALWAYS_OK = re.compile(r"(@users\.noreply\.github\.com|^noreply@anthropic\.com$|^noreply@github\.com$)")
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout
+    # errors="replace": one non-UTF-8 byte in the history must not crash the scan.
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=True).stdout
 
 
 def load_lines(path: Path) -> list[str]:
@@ -74,12 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     found: list[str] = []
 
     for rel in git("ls-files").splitlines():
-        if rel == SELF:
-            continue
-        path = REPO / rel
+        for kind, val in hits_in(rel, allow, terms):  # the path itself can hold a private name
+            found.append(f"{rel}: {kind} in the path: {val}")
         try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+            text = (REPO / rel).read_bytes().decode("utf-8", errors="replace")  # binary files too
+        except OSError:
             continue
         for kind, val in hits_in(text, allow, terms):
             found.append(f"{rel}: {kind}: {val}")
@@ -88,7 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         for email in sorted(set(git("log", "--all", "--format=%ae%n%ce").split())):
             if email not in allow and not ALWAYS_OK.search(email):
                 found.append(f"commit metadata: email: {email}")
-        history = git("log", "--all", "-p", "--format=%n%B", "--", ".", f":(exclude){SELF}")
+        names = git("log", "--all", "--format=%an%n%cn")
+        found += [f"commit metadata: private term in a name: {t}" for t in terms if t in names.lower()]
+        # Messages in their own call: a pathspec would drop commits that change no file.
+        # --text: show the content of binary files too.
+        history = git("log", "--all", "--format=%n%B") + git("log", "--all", "-p", "--text", "--format=")
         for kind, val in sorted(set(hits_in(history, allow, terms))):
             found.append(f"git history: {kind}: {val}")
 
