@@ -3,7 +3,8 @@
 
 - every item has the required fields and a known source, kind and status
 - changed items have a change_reason; no two items write the same dest
-- every executable has review "include" or "exclude" (never "pending")
+- every executable has review "include" or "exclude" (never "pending"), lies inside the item's upstream
+  folder, and an excluded one is also in exclude_files
 Usage: python3 scripts/check_manifest.py   (exit 1 on any problem)
 """
 
@@ -47,7 +48,13 @@ def problems() -> list[str]:
             out.append(f"{name}: duplicate dest {it.get('dest')}")
         ids.add(name)
         dests.add(it.get("dest"))
+        ups = it.get("upstream")
+        base = ups if isinstance(ups, str) else ""
         for ex in it.get("executables", []):
+            if base and not ex.get("path", "").startswith(base.rstrip("/")):
+                out.append(f"{name}: {ex.get('path')} is outside {base}")
+            if ex.get("review") == "exclude" and ex.get("path") not in it.get("exclude_files", []):
+                out.append(f"{name}: {ex.get('path')} is excluded but not in exclude_files")
             if ex.get("review") not in ("include", "exclude"):
                 out.append(f"{name}: {ex.get('path')} not reviewed")
             if not ex.get("note"):

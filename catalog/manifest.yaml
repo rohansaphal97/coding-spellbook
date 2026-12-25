@@ -1,6 +1,8 @@
 # What the plugin contains: one row per item. scripts/build.py copies each upstream item unchanged unless
 # changed is true (then change_reason says why). status: adopted | provisional (eval pending) | part (needed
 # by another item) | derived (built from upstream text) | own (written for this repo).
+# license: every upstream row takes the license of its source in sources.yaml (all MIT).
+# upstream_extra: more upstream files that a derived item joins after the first one, in order.
 items:
 - id: ecc:skill:api-design
   source: everything-claude-code
@@ -401,7 +403,8 @@ items:
   job: skill-authoring
   status: adopted
   changed: false
-  reason: Kept from the ECC plugin.
+  reason: 'Kept from the ECC plugin. Note: its optional --instincts flag and related-commands list name ECC instinct
+    commands and continuous-learning-v2, which the spellbook does not include.'
 - id: ecc:command:tdd
   source: everything-claude-code
   kind: command
@@ -594,6 +597,15 @@ items:
     review: include
     note: Downloads and runs pinned @axe-core/cli and pa11y with npx (their dependencies are not pinned) and loads
       the target page; Claude asks before running it under normal Bash permissions.
+- id: addy:agent:accessibility-auditor
+  source: addyosmani-agent-skills
+  kind: agent
+  upstream: agents/accessibility-auditor.md
+  dest: agents/accessibility-auditor.md
+  job: accessibility
+  status: part
+  changed: false
+  reason: The accessibility-engineering skill links to this agent (SKILL.md lines 36 and 118).
 - id: addy:skill:git-workflow-and-versioning
   source: addyosmani-agent-skills
   kind: skill
@@ -731,8 +743,11 @@ items:
   job: persona-product-manager
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
+    upstream, upstream_extra.
   reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  upstream_extra:
+  - skills/spec-driven-development/SKILL.md
 - id: persona:tech-writer
   source: addyosmani-agent-skills
   kind: agent
@@ -781,8 +796,11 @@ items:
   job: persona-software-engineer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
+    upstream, upstream_extra.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  upstream_extra:
+  - skills/api-and-interface-design/SKILL.md
 - id: persona:maintainer
   source: addyosmani-agent-skills
   kind: agent
@@ -791,8 +809,11 @@ items:
   job: persona-maintainer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order
+    upstream, upstream_extra.
   reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  upstream_extra:
+  - skills/deprecation-and-migration/SKILL.md
 - id: persona:design-engineer
   source: addyosmani-agent-skills
   kind: agent
@@ -876,11 +897,36 @@ items:
 - id: derived:rules:principles
   source: cursor-pstack
   kind: rules
-  upstream: skills/principle-*/
+  upstream:
+  - skills/principle-prove-it-works/SKILL.md
+  - skills/principle-fix-root-causes/SKILL.md
+  - skills/principle-attack-the-premise/SKILL.md
+  - skills/principle-subtract-before-you-add/SKILL.md
+  - skills/principle-test-behavior-not-implementation/SKILL.md
+  - skills/principle-boundary-discipline/SKILL.md
+  - skills/principle-explain-the-number/SKILL.md
+  - skills/principle-make-operations-idempotent/SKILL.md
+  - skills/principle-guard-the-context-window/SKILL.md
+  - skills/principle-minimize-reader-load/SKILL.md
+  - skills/principle-sequence-verifiable-units/SKILL.md
+  - skills/principle-laziness-protocol/SKILL.md
+  - skills/principle-model-the-domain/SKILL.md
+  - skills/principle-encode-lessons-in-structure/SKILL.md
+  - skills/principle-separate-before-serializing-shared-state/SKILL.md
+  - skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md
+  - skills/principle-never-block-on-the-human/SKILL.md
   dest: rules/principles.md
   job: engineering-principles
   status: derived
   changed: true
-  change_reason: 17 principle skills rewritten as one short rules file; never-block-on-the-human is limited to reversible
-    work.
+  change_reason: 17 of the 24 principle skills rewritten as one short rules file; never-block-on-the-human is limited
+    to reversible work (user decision 2026-12-25). The 7 in left_out are not used.
   reason: Always-on short rules cost less than 17 skills.
+  left_out:
+  - exhaust-the-design-space
+  - experience-first
+  - outcome-oriented-execution
+  - redesign-from-first-principles
+  - foundational-thinking
+  - type-system-discipline
+  - build-the-lever
