@@ -27,7 +27,10 @@ ALLOW_FILE = REPO / "scripts" / "privacy-allow.txt"
 
 PATTERNS = {
     "home path": re.compile(r"(/home/[A-Za-z][\w.-]*|/Users/[A-Za-z][\w.-]*|[A-Za-z]:\\\\?Users\\\\?[A-Za-z][\w.-]*)"),
-    "email": re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    # The whole local part is matched (the lookbehind stops a match from starting mid-word). It may not
+    # start with "+" or "-" (the marks of a diff line) and must hold a letter, digit or "_", so diff lines
+    # such as "+@pytest.fixture" do not match.
+    "email": re.compile(r"(?<![\w.%])(?=[.%]*\w)[\w.%][\w.%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     # Slack user, channel, DM, group and team IDs; a digit is required, so words such as CHANGELOG pass.
     "slack id": re.compile(r"\b[UCWDGT](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b"),
 }

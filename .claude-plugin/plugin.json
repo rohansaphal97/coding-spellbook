@@ -28,6 +28,7 @@
     "./agents/persona-design-engineer.md",
     "./agents/persona-devops-engineer.md",
     "./agents/persona-maintainer.md",
+    "./agents/persona-ml-engineer.md",
     "./agents/persona-performance-engineer.md",
     "./agents/persona-product-manager.md",
     "./agents/persona-qa-engineer.md",
@@ -39,6 +40,7 @@
     "./agents/python-reviewer.md",
     "./agents/refactor-cleaner.md",
     "./agents/security-reviewer.md",
-    "./agents/tdd-guide.md"
+    "./agents/tdd-guide.md",
+    "./agents/verifier.md"
   ]
 }

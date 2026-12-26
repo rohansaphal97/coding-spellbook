@@ -187,6 +187,8 @@ def build_hooks(plan: Plan, it: dict, src: Path, meta: dict, items: list[dict]) 
         reg = other.get("register_hook")
         if not reg or other.get("pending"):
             continue
+        if any(x.get("pending") for x in items if x["id"] in reg.get("needs", [])):
+            continue  # the hook needs an item that is not written yet
         entry = {"matcher": reg.get("matcher", "*"),
                  "hooks": [{"type": "command", "command": reg["command"], **({"timeout": reg["timeout"]}
                                                                               if "timeout" in reg else {})}],
@@ -283,6 +285,8 @@ def on_disk(repo: Path) -> dict[str, tuple[bytes, bool]]:
         if not base.exists():
             continue
         for f in base.rglob("*"):
+            if "__pycache__" in f.parts or f.suffix == ".pyc":  # Python cache files; git ignores them too
+                continue
             if (f.is_file() or f.is_symlink()) and f.name not in KEEP:
                 rel = f.relative_to(repo).as_posix()
                 if o == "scripts/hooks" or o == "scripts/lib" or not rel.startswith("scripts/"):

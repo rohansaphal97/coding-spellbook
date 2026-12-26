@@ -52,6 +52,9 @@ def problems() -> list[str]:
             out.append(f"{name}: build {how} changes the upstream text, so changed must be true")
         if how == "persona" and (it.get("persona") or {}).get("access") not in ("read", "edit"):
             out.append(f"{name}: persona.access must be read or edit")
+        for need in (it.get("register_hook") or {}).get("needs", []):
+            if need not in {x.get("id") for x in items}:
+                out.append(f"{name}: register_hook needs unknown item {need}")
         if how == "hooks" and not it.get("keep_hooks"):
             out.append(f"{name}: build hooks needs keep_hooks")
         if it.get("changed") and not it.get("change_reason"):

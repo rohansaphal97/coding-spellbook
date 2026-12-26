@@ -17,6 +17,26 @@ and says why. It writes NOTICE and the agents list in `.claude-plugin/plugin.jso
 committed, so the plugin installs straight from git. Do not edit them by hand: change the manifest and build
 again. `python3 scripts/build.py --check` fails when the files and the manifest do not match.
 
+## Rules
+
+A plugin cannot install rules, so run this once after you install the plugin, and again after an update:
+
+    bash rules/install.sh            # copies rules/*.md to ~/.claude/rules/coding-spellbook/
+    bash rules/install.sh --uninstall
+
+It writes only into that folder (or `$CLAUDE_CONFIG_DIR/rules/coding-spellbook/`) and keeps rule files that
+you edited, unless you add `--force`.
+
+## Settings
+
+The verify gate (a Stop hook) asks Claude to run the `coding-spellbook:verifier` agent after a turn that
+changed files or did web research, at most twice for each prompt. This costs extra tokens on those turns.
+
+| Variable | Effect |
+|---|---|
+| `SPELLBOOK_VERIFY=off` | Turn the verify gate off |
+| `SPELLBOOK_VERIFIER=<agent>` | Ask for a different verifier agent |
+
 ## Checks
 
     bash scripts/check.sh
@@ -27,6 +47,12 @@ history for personal data, and scan for secrets with [gitleaks](https://github.c
 The private-terms check reads its list from a local file that git ignores (`.private-terms`, or the file in
 `SPELLBOOK_PRIVATE_TERMS`). CI checks those terms only when the optional repo secret `SPELLBOOK_PRIVATE_TERMS`
 is set, so run `scripts/check.sh` locally before you push.
+
+To block a push when the privacy scan or gitleaks fails, link the pre-push hook once in each clone:
+
+    ln -s ../../scripts/git-hooks/pre-push .git/hooks/pre-push
+
+If you set a global `core.hooksPath`, git does not run `.git/hooks`; call this script from your global hook.
 
 ## License
 

@@ -930,8 +930,8 @@ items:
   job: persona-ml-engineer
   status: own
   changed: false
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
-  pending: brought in and made general in phase 4
+  reason: Live persona sub-agent (can edit); prompt written from scratch and picked by the persona eval. The public copy drops
+    the trading-only wording, so it fits any ML codebase.
 - id: own:agent:verifier
   source: own
   kind: agent
@@ -941,7 +941,6 @@ items:
   status: own
   changed: false
   reason: Independent check of finished work.
-  pending: brought in and made general in phase 4
 - id: own:hook:verify-gate
   source: own
   kind: hook
@@ -950,19 +949,21 @@ items:
   job: work-verification
   status: own
   changed: false
-  reason: Stop hook that asks for the verifier after file changes.
+  reason: Asks for the coding-spellbook:verifier agent after a turn that changed files or did web research (at most 2 runs
+    per prompt). Turn off with SPELLBOOK_VERIFY=off.
   executables:
   - path: hooks/verify_gate.py
     review: include
     note: Reads the session transcript and asks Claude to start the verifier after file changes; no file writes, network or
       subprocesses; fails open. Costs extra tokens on turns with changes.
-  pending: brought in and made general in phase 4
   register_hook:
     event: Stop
     matcher: '*'
     command: python3 "${CLAUDE_PLUGIN_ROOT}/hooks/verify_gate.py"
     timeout: 10
     description: Ask for the coding-spellbook:verifier agent after a turn that changed files
+    needs:
+    - own:agent:verifier
 - id: own:command:recap
   source: own
   kind: command
@@ -972,7 +973,20 @@ items:
   status: own
   changed: false
   reason: Re-explain the last work plainly.
-  pending: brought in and made general in phase 4
+- id: own:script:install-rules
+  source: own
+  kind: script
+  upstream: null
+  dest: rules/install.sh
+  job: rules-install
+  status: own
+  changed: false
+  reason: Plugins cannot install rules; this copies rules/*.md to <config>/rules/coding-spellbook/.
+  executables:
+  - path: rules/install.sh
+    review: include
+    note: Writes only inside $CLAUDE_CONFIG_DIR (or ~/.claude)/rules/coding-spellbook/; refuses a symlinked target; keeps
+      files the user edited unless --force; no network.
 - id: own:rules:ste-writing
   source: own
   kind: rules
@@ -982,7 +996,6 @@ items:
   status: own
   changed: false
   reason: ASD-STE100 writing and explaining rules.
-  pending: brought in and made general in phase 4
 - id: derived:rules:principles
   source: cursor-pstack
   kind: rules
@@ -1020,4 +1033,3 @@ items:
   - type-system-discipline
   - build-the-lever
   build: hand
-  pending: written in phase 4

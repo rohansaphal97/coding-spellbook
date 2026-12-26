@@ -55,6 +55,17 @@
           }
         ],
         "description": "Check for console.log in modified files after each response"
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/verify_gate.py\"",
+            "timeout": 10
+          }
+        ],
+        "description": "Ask for the coding-spellbook:verifier agent after a turn that changed files"
       }
     ],
     "SessionEnd": [

@@ -104,6 +104,13 @@ class BuildTest(unittest.TestCase):
         self.assertIn("not in the manifest: skills/stray.md", out)
         self.assertIn("executable bit differs: skills/s1/scripts/run.sh", out)
 
+    def test_python_cache_files_are_ignored(self) -> None:
+        self.run_build()
+        (self.repo / "hooks/__pycache__").mkdir()
+        (self.repo / "hooks/__pycache__/g.cpython-312.pyc").write_bytes(b"x")
+        self.assertEqual(self.run_build("--check")[0], 0)
+        self.assertEqual(self.run_build()[0], 0)
+
     def test_wrong_pin_is_refused(self) -> None:
         self.write_catalog(commit="0" * 40)
         self.assertEqual(self.run_build()[0], 1)
@@ -175,6 +182,18 @@ class BuildTest(unittest.TestCase):
         hooks = json.loads((self.repo / "hooks/hooks.json").read_text())["hooks"]
         self.assertEqual(hooks["Stop"][0]["hooks"][0]["command"], "python3 g.py")
         self.assertEqual(self.run_build("--check")[0], 0)
+
+    def test_registration_waits_for_needed_items(self) -> None:
+        del self.items[3]["pending"]
+        self.items[3]["register_hook"]["needs"] = ["own:agent:v"]
+        self.items.append({"id": "own:agent:v", "source": "own", "kind": "agent", "upstream": None,
+                           "dest": "agents/v.md", "pending": "later"})
+        self.write_catalog()
+        (self.repo / "hooks").mkdir()
+        (self.repo / "hooks/g.py").write_text("print()\n")
+        self.assertEqual(self.run_build()[0], 0)
+        hooks = json.loads((self.repo / "hooks/hooks.json").read_text())["hooks"]
+        self.assertNotIn("Stop", hooks)
 
     def test_unknown_keep_hook_is_refused(self) -> None:
         self.items[2]["keep_hooks"] = [{"event": "PreToolUse", "description": "not there"}]

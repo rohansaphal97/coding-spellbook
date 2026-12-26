@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Block a push when the privacy scan or the secret scan fails.
+# Install once per clone:  ln -s ../../scripts/git-hooks/pre-push .git/hooks/pre-push
+# A global core.hooksPath dispatcher that runs .git/hooks/pre-push first also works.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+python3 scripts/privacy_scan.py || { echo "pre-push: privacy scan failed; push blocked" >&2; exit 1; }
+GITLEAKS="${GITLEAKS:-$(command -v gitleaks || true)}"
+if [[ -n "$GITLEAKS" ]]; then
+  "$GITLEAKS" git --redact --no-banner . >/dev/null 2>&1 || { echo "pre-push: gitleaks found a secret; push blocked" >&2; exit 1; }
+else
+  echo "pre-push: gitleaks not found (set GITLEAKS); only the privacy scan ran" >&2
+fi
