@@ -1,0 +1,17 @@
+[Unit]
+Description=quayside api (single instance, used by hosts without blue/green)
+After=network.target
+
+[Service]
+User=quayside
+WorkingDirectory=/srv/quayside/current
+EnvironmentFile=/etc/quayside/quayside.env
+ExecStartPre=/usr/bin/python3 -m quayside.api --check-config
+ExecStart=/usr/bin/python3 -m quayside.api
+LoadCredential=quayside_api_token:/etc/quayside/credentials/quayside_api_token
+Restart=on-failure
+RestartPreventExitStatus=78
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

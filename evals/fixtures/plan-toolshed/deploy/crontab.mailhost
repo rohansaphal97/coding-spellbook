@@ -1,0 +1,3 @@
+# Mail host. Only the share is mounted (at /mnt/share); the toolshed package is not installed.
+# m  h  dom mon dow  command
+0    2  *   *   *    python3 /mnt/share/toolshed/scripts/nightly_reminders.py /mnt/share/toolshed/data /var/spool/toolshed-outbox

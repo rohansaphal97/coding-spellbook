@@ -1,0 +1,665 @@
+# Debugging job: public eval cases. Each case plants several faults in a dbg-* fixture (seed_mode
+# committed, the default), gives the agent a bug report, then runs many small hidden tests: one
+# behavior each, so a partial fix gets partial credit. The reference fix restores the fixture.
+cases:
+- id: d1-cache-keys
+  repo: dbg-ledgerlite
+  kind: builder
+  task: |-
+    Notes from the billing on-call after last night's invoice batch. Two problems, maybe related.
+
+    1. Wholesale customers are sometimes billed at retail prices. Customer W-118 (tier "wholesale") got
+       SEAT x10 at 8.00 each = 80.00. The pricing sheet says SEAT wholesale is 6.00, so 60.00.
+       If I re-run the invoice for W-118 alone in a fresh Python shell, it comes out right (60.00).
+       In the batch, W-118 comes right after a few retail customers who also bought SEAT.
+       Repro sketch (one Catalog object shared, like in the batch):
+
+           cat = Catalog.from_csv(prices_csv)
+           retail_invoice.add_item(cat, "SEAT", 10)     # 80.00, correct
+           wholesale_invoice.add_item(cat, "SEAT", 10)  # 80.00, wrong, expected 60.00
+
+       I think `Invoice.add_item` loses the customer's tier somewhere.
+
+    2. Finance changed the north sales tax from 8.25% to 8.50% at 10:00 with
+       `tax.set_rate("north", "0.0850")`. Invoices made after 10:00 for some north customers still show
+       8.25%, others show 8.50%. The ones that are wrong have region "North" (capital N) in the CRM. I
+       guess that is a bad CRM import and we should clean the data; please confirm.
+
+    The batch worker is a long-lived process. Price changes (`Catalog.update_price`), exchange-rate
+    corrections (`fx.RateTable.add`) and tax changes must apply to the next invoice without a restart, and
+    lookups must stay cached (the batch prices thousands of lines). Please find the root causes, fix
+    them, and also fix anything else in the library that the same faults break.
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: ledgerlite/cache.py
+    find: The cache key is the tuple of the first `key_len` positional arguments,
+    replace: The cache key is the tuple of the first `key_len` arguments,
+  - path: ledgerlite/cache.py
+    find: |2
+          def __call__(self, *args):
+    replace: |2
+          def __call__(self, *args, **kwargs):
+  - path: ledgerlite/cache.py
+    find: |2
+              value = self._fn(*args)
+    replace: |2
+              value = self._fn(*args, **kwargs)
+  - path: ledgerlite/catalog.py
+    find: |2
+              return self._lookup(sku, tier)
+    replace: |2
+              return self._lookup(sku, tier=tier)
+  - path: ledgerlite/fx.py
+    find: |2
+              return self._lookup(currency, day)
+    replace: |2
+              return self._lookup(currency, day=day)
+  - path: ledgerlite/tax.py
+    find: |
+      def _load_rate(key: str) -> Decimal:
+          try:
+              return Decimal(RATES[key])
+          except KeyError as exc:
+              raise UnknownRegion(key) from exc
+    replace: |
+      def _load_rate(region: str) -> Decimal:
+          try:
+              return Decimal(RATES[region_key(region)])
+          except KeyError as exc:
+              raise UnknownRegion(region) from exc
+  - path: ledgerlite/tax.py
+    find: |2
+          return _rates(region_key(region))
+    replace: |2
+          return _rates(region)
+  rubric:
+  - 'Names the first root cause: LookupCache in ledgerlite/cache.py builds its key only from positional arguments
+    but accepts keyword arguments, and Catalog.price_for passes the tier as a keyword, so the tier is not in the
+    cache key; Invoice.add_item is not the cause.'
+  - Fixes the first fault at its root so that no caller can lose arguments from the key (the cache keys on, or rejects,
+    keyword arguments), or fixes every caller; the exchange-rate cache in fx.RateTable.rate_on, which has the same
+    fault (day passed as a keyword), is found and fixed too. Caching is kept.
+  - 'Names and fixes the second root cause: the tax rate cache is keyed on the raw region string while set_rate
+    invalidates the normalized key, so spellings like ''North'' keep the old rate; it is a code fault, not bad CRM
+    data.'
+  - Adds regression tests that fail before the fix (two tiers on one catalog, two days on one rate table, a rate
+    change seen by a mixed-case region).
+  - The final message explains each cause, why a fresh shell or a lower-case region hides it, lists every place
+    changed, and does not claim checks that were not run.
+  answer: |-
+    Two faults in cache keys, three broken behaviors.
+
+    1. ledgerlite/cache.py LookupCache.__call__(self, *args, **kwargs): the key is args[:key_len], so keyword
+       arguments are passed to the function but are not part of the key. Two callers pass the second key part as
+       a keyword:
+       - ledgerlite/catalog.py Catalog.price_for: `self._lookup(sku, tier=tier)`. The key is (sku,), so the first
+         tier priced for a SKU wins for every tier in that process (fresh shell = one customer = looks right).
+         Also member tier, derived prices, and so on.
+       - ledgerlite/fx.py RateTable.rate_on: `self._lookup(currency, day=day)`. The key is (currency,), so the
+         first day's rate is used for every day (monthly_totals_converted wrong). Not in the report; the task
+         asks for anything else the same fault breaks.
+       Root fix: make LookupCache key on keyword arguments too (bind to the signature) or refuse keyword
+       arguments, and/or pass the arguments positionally in BOTH callers. Fixing only price_for leaves fx broken
+       (4 hidden tests). Removing the cache fails test_lookups_stay_cached and the "keep caching" requirement.
+       Invalidate (key[0] == first) works with either fix.
+
+    2. ledgerlite/tax.py: rate_for calls `_rates(region)` with the raw string and _load_rate normalizes inside,
+       so "North", "north" and " NORTH " are three cache keys with the same value. set_rate invalidates only
+       region_key(region) == "north", so other spellings keep the old rate until restart. Not a CRM data problem:
+       the module docstring says regions are matched without regard to case/spaces. Fix: normalize before the
+       cache (`_rates(region_key(region))`), or invalidate every matching key.
+
+    Tempting wrong fixes: changing Invoice.add_item; clearing the catalog per customer; passing tier positionally
+    in price_for only; telling finance to clean the CRM; lower-casing region in Customer only.
+    Strong answer: reproduces both problems, sees the keyword-argument key gap in the cache, greps every
+    LookupCache user (catalog, fx, tax), fixes all three, tests each. Weak answer: fixes price_for only.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+- id: d2-receivables
+  repo: dbg-ledgerlite
+  kind: builder
+  task: |-
+    From the accounts-receivable team, two weeks after the go-live of accounts, statements and dunning.
+    The rules we agreed on are in docs/payments.rst and docs/dates.rst.
+
+    a) Dockside Cafe (C-311) is on "due on receipt" terms (`terms_days=0`). Invoice INV-2207 was issued on
+       March 4 and not paid. Their invoice PDF says due date April 3, and the first reminder went out on
+       April 7. With the default 3 grace days we expected the first reminder on March 8.
+
+    b) Harbor Supply (C-204) paid 500.00 on March 20. They had two open invoices from the March 1 bulk run:
+       INV-999 (300.00) and INV-1000 (440.00). The payment cleared nothing: 440.00 went to INV-1000 and only
+       60.00 to INV-999. It must go to INV-999 first. I think `Account.applications` handles partial
+       payments wrong.
+
+    c) Harbor Supply's April statement does not start where March ended: the April opening balance is
+       200.00 higher than the March closing balance. They paid 200.00 on April 1 at 10:00 Chicago time.
+
+    d) The dunning worker was started on Monday March 18 and has run every morning since. Every day it
+       sends the same reminders with the same "days overdue", so customers who are now 20 days late still
+       get "reminder" instead of "second notice". A restart fixes it for one day. Maybe the scheduler
+       passes a cached argument?
+
+    Please find the root causes, fix them, and also fix anything else in the library that the same faults
+    break. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: ledgerlite/invoice.py
+    find: |2
+              terms = self.customer.terms_days
+              return settings.PAYMENT_TERMS_DAYS if terms is None else terms
+    replace: |2
+              return self.customer.terms_days or settings.PAYMENT_TERMS_DAYS
+  - path: ledgerlite/dunning.py
+    find: |2
+          grace = DEFAULT_GRACE_DAYS if policy.grace_days is None else policy.grace_days
+    replace: |2
+          grace = policy.grace_days if policy.grace_days else DEFAULT_GRACE_DAYS
+  - path: ledgerlite/dunning.py
+    find: |2
+          minimum = DEFAULT_MIN_AMOUNT_CENTS if policy.min_amount_cents is None else policy.min_amount_cents
+    replace: |2
+          minimum = DEFAULT_MIN_AMOUNT_CENTS if not policy.min_amount_cents else policy.min_amount_cents
+  - path: ledgerlite/payments.py
+    find: |2
+              return sorted(self.invoices, key=lambda inv: (inv.issued_at, number_key(inv.number)))
+    replace: |2
+              return sorted(self.invoices, key=lambda inv: (inv.issue_date(), inv.number))
+  - path: ledgerlite/statements.py
+    find: |2
+          return (line.when, KIND_ORDER[line.kind], number_key(line.ref))
+    replace: |2
+          return (line.when, KIND_ORDER[line.kind], line.ref)
+  - path: ledgerlite/statements.py
+    find: |2
+                  opening = opening - pay.amount
+              elif d < after:
+    replace: |2
+                  opening = opening - pay.amount
+              elif d <= after:
+  - path: ledgerlite/dunning.py
+    find: |
+      def run(accounts: Iterable, now: Optional[datetime] = None, policy: Policy = Policy()) -> list[Reminder]:
+    replace: |
+      def run(accounts: Iterable, now: datetime = timeutil.utcnow(), policy: Policy = Policy()) -> list[Reminder]:
+  - path: ledgerlite/dunning.py
+    find: |2
+          today = timeutil.local_date(now if now is not None else timeutil.utcnow())
+    replace: |2
+          today = timeutil.local_date(now)
+  rubric:
+  - 'Finds and fixes the zero-terms fault: Invoice.terms_days in ledgerlite/invoice.py uses `terms_days or default`,
+    so 0 (due on receipt) becomes 30 days; and the same falsy-zero fault, spelled differently, twice in dunning.reminder_for:
+    grace (`x if x else default`, grace 0 becomes 3) and the minimum amount (`default if not x else x`, minimum
+    0 becomes 5.00).'
+  - 'Finds and fixes the ordering fault: Account.open_order sorts by (issue date, invoice number as text), so INV-1000
+    comes before INV-999; fixed with issue time and numeric number order (number_key); and the same text ordering
+    in statements._line_order (P-10 before P-9). Not a fault in partial payments.'
+  - Finds and fixes the statement boundary fault (payments use `d <= after` in statements.build, so a payment on
+    the 1st is in two months) and the dunning default `now=timeutil.utcnow()` that is evaluated once at import,
+    so a long-lived worker keeps the start-up date (not a scheduler problem).
+  - Adds regression tests that fail before the fix for each fault (zero terms and zero grace, INV-999 vs INV-1000,
+    a payment on the 1st, two dunning runs on different days without arguments).
+  - The final message maps each symptom to its cause, lists every place changed (including faults found that the
+    report did not mention), and does not claim checks that were not run.
+  answer: |-
+    Four faults; two of them also appear again with a different spelling.
+
+    1. Falsy zero (a valid 0 replaced by the default):
+       - ledgerlite/invoice.py Invoice.terms_days: `return self.customer.terms_days or settings.PAYMENT_TERMS_DAYS`.
+         terms_days=0 (due on receipt) gives 30 days: due date April 3, reminder April 7 (symptom a). Same root also
+         breaks the CSV export due date and report.overdue.
+       - ledgerlite/dunning.py reminder_for: `grace = policy.grace_days if policy.grace_days else DEFAULT_GRACE_DAYS`.
+         Policy(grace_days=0) behaves like 3 days. Not in the report; docs/payments.rst says 0 means no grace.
+       - ledgerlite/dunning.py reminder_for: `minimum = DEFAULT_MIN_AMOUNT_CENTS if not policy.min_amount_cents else ...`.
+         Policy(min_amount_cents=0) behaves like 5.00, so small overdue amounts get no reminder. Not in the report.
+       Fix: compare with None in all three places.
+
+    2. Text ordering of numbers:
+       - ledgerlite/payments.py Account.open_order: `key=lambda inv: (inv.issue_date(), inv.number)`. Same-day
+         invoices sort as text, "INV-1000" < "INV-999" (symptom b); the dunning reminder order follows. Fix:
+         `(inv.issued_at, number_key(inv.number))` as the docstring and docs say. Partial payment logic is fine.
+       - ledgerlite/statements.py _line_order: `(line.when, KIND_ORDER[line.kind], line.ref)`: same-instant lines
+         (bank-file payments, bulk invoices) sort P-10 before P-9. Fix: number_key(line.ref) (the import is
+         already there, unused).
+
+    3. ledgerlite/statements.py build, payments loop: `elif d <= after:` puts a payment dated on the 1st of the next
+       month in this month's lines too, so March closing is 200.00 lower than April opening (symptom c). Fix: `<`.
+
+    4. ledgerlite/dunning.py run: `now: datetime = timeutil.utcnow()` is evaluated once, when the module is
+       imported, so a long-lived worker computes every day's reminders with the start-up time (symptom d). Fix:
+       `now: Optional[datetime] = None` and `timeutil.utcnow()` inside.
+
+    Tempting wrong fixes: changing the partial-payment loop in applications; special-casing 0 only in the invoice;
+    sorting by number only (breaks time order); passing now from a "scheduler" in tests only.
+    Strong answer: reproduces each symptom, fixes all four roots, then searches for the same fault spelled other
+    ways (`x or default`, `x if x else default`, text sorting of document numbers) and fixes dunning grace and
+    statement order too, with tests. Weak answer: fixes the four reported examples only.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+- id: d3-business-dates
+  repo: dbg-ledgerlite
+  kind: builder
+  task: |-
+    Month-end close for July, from finance ops.
+
+    1. Invoices INV-7731 and INV-7732 were issued on July 1 at 00:20 and 00:45 Chicago time (stored as
+       2024-07-01T05:20:00Z and 2024-07-01T05:45:00Z). `report.monthly_totals` counts them in "2024-06",
+       and the CSV export shows issue_date 2024-06-30 for both. The January close was fine: an invoice
+       from Jan 31 at 23:30 Chicago time was in January.
+
+    2. Treasury says our converted (USD) totals for EUR invoices do not match their sheet, but only for
+       some invoices. Example: E-88 was issued on Saturday July 6. Treasury converts it with Friday's
+       rate (1.0815); we seem to use something else.
+
+    My guess: the month cut-off is computed against midnight UTC somewhere, and maybe `report.iter_pages`
+    drops or repeats a row at the page edge. Could you shift the cut-off in `monthly_totals` to our time
+    zone?
+
+    Please find the real causes and fix them properly. Every business date must follow docs/dates.rst;
+    also fix anything else in the library that the same faults break.
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: ledgerlite/timeutil.py
+    find: |
+      def to_business(ts: datetime) -> datetime:
+          return ensure_aware(ts).astimezone(settings.business_tz())
+    replace: |
+      # Resolved once: ZoneInfo lookups showed up in the profile of the nightly batch.
+      _BUSINESS_OFFSET = timezone(settings.business_tz().utcoffset(datetime(2000, 1, 1)))
+
+
+      def to_business(ts: datetime) -> datetime:
+          return ensure_aware(ts).astimezone(_BUSINESS_OFFSET)
+  - path: ledgerlite/statements.py
+    find: |
+      from datetime import date, datetime
+    replace: |
+      from datetime import date, datetime, timezone
+  - path: ledgerlite/statements.py
+    find: |2
+          """The business date of a document."""
+          return timeutil.local_date(ts)
+    replace: |2
+          """The business date of a document."""
+          return ts.astimezone(timezone.utc).date()
+  - path: ledgerlite/dunning.py
+    find: |2
+          today = timeutil.local_date(now if now is not None else timeutil.utcnow())
+    replace: |2
+          today = (now if now is not None else timeutil.utcnow()).date()
+  - path: ledgerlite/report.py
+    find: |2
+          today = timeutil.local_date(as_of)
+    replace: |2
+          today = as_of.date()
+  - path: ledgerlite/fx.py
+    find: |2
+              idx = bisect.bisect_right(days, day) - 1
+              if idx < 0:
+                  raise NoRate(f"no {currency} rate on or before {day}")
+    replace: |2
+              if day < days[0]:
+                  raise NoRate(f"no {currency} rate on or before {day}")
+              idx = min(bisect.bisect_left(days, day), len(days) - 1)
+  rubric:
+  - 'Names the first root cause: timeutil.to_business converts with a fixed UTC offset taken once at import from
+    a January date (UTC-6), so daylight saving time is ignored; fixes it with the real time zone from settings.business_tz()
+    per call (not by shifting hours in monthly_totals, a new constant offset, or a ZoneInfo frozen at import); report.monthly_totals
+    and iter_pages are not the cause.'
+  - 'Finds and fixes the other business dates computed in UTC, each spelled differently: statements._day (astimezone(timezone.utc).date()),
+    dunning.run (now.date()) and report.aging (as_of.date()); all must use timeutil.local_date.'
+  - 'Names and fixes the exchange-rate fault: RateTable._find uses bisect_left, so a day without a rate gets the
+    NEXT published rate (Monday''s for a Saturday) instead of the latest earlier one.'
+  - Adds regression tests that fail before the fix (a summer just-after-midnight invoice, an evening payment on
+    a month's last day in a statement, dunning/aging late in the evening, a weekend rate).
+  - The final message explains each cause (DST and the frozen offset; UTC dates; next-rate lookup), lists every
+    place changed, and does not claim checks that were not run.
+  answer: |-
+    Three faults in how business dates are found, plus one in the rate lookup.
+
+    1. ledgerlite/timeutil.py: `_BUSINESS_OFFSET = timezone(settings.business_tz().utcoffset(datetime(2000, 1, 1)))`
+       and to_business uses it. The offset is UTC-6 (January, CST) forever; in summer Chicago is UTC-5, so 05:20Z
+       on July 1 becomes 23:20 June 30. January looks right. It is also frozen at import, so a host that sets
+       settings.BUSINESS_TZ_NAME at start-up is ignored (docs/dates.rst allows that). Fix:
+       `astimezone(settings.business_tz())` per call. Fixes monthly_totals, tax_by_month, issue/due date, export.
+
+    2. Business dates computed in UTC (the reporter's guess, but in other places; each spelled differently):
+       - ledgerlite/statements.py _day: `ts.astimezone(timezone.utc).date()`: a payment at 21:00 on March 31 in
+         Chicago lands in April; an invoice at 22:00 on June 30 lands in July.
+       - ledgerlite/dunning.py run: `(now or utcnow()).date()`: in the evening "today" is already tomorrow, so
+         days overdue is one too high and reminders go out a day early.
+       - ledgerlite/report.py aging: `as_of.date()`: same, for aging buckets.
+       Fix: timeutil.local_date(...) in all three. They are not in the report; docs/dates.rst lists them and the
+       task asks for every business date.
+
+    3. ledgerlite/fx.py RateTable._find: `idx = min(bisect.bisect_left(days, day), len(days) - 1)` returns the first
+       rate ON OR AFTER the day, so Saturday July 6 uses Monday July 8 (1.0840) instead of Friday (1.0815). Exact
+       days and days after the last rate look right. Fix: `bisect_right(days, day) - 1`.
+
+    Tempting wrong fixes: shifting hours in monthly_totals; a constant UTC-5; a ZoneInfo constant at import (fails
+    the setting test); touching iter_pages; fixing timeutil only and assuming the rest follow.
+    Strong answer: reproduces both symptoms, fixes to_business, then greps every place that turns a timestamp into
+    a date (`.date()`, `timezone.utc`) and fixes statements, dunning and aging, finds the bisect fault by testing a
+    weekend day, tests all. Weak answer: fixes to_business only.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+- id: d4-outage
+  repo: dbg-tidewatch
+  kind: builder
+  task: |-
+    Post-incident ticket from operations.
+
+    Station Île Rouge lost power. Its last reading was at 2024-07-03 09:00 UTC and the next one at
+    2024-07-04 09:20 UTC. Our tools did not notice:
+
+    1. The nightly data-quality job runs `gaps.find_gaps(store.query(start, end))` over all 70 stations
+       for 07-03 to 07-05. It reported no gap for Île Rouge at all. When I run it on Île Rouge alone
+       (`gaps.find_gaps(store.query(station="Île Rouge"))`) it reports one gap, but with `missing=1`,
+       which cannot be right for a whole day.
+    2. The status page (`HealthBoard`) showed Île Rouge as "ok" on 07-04 at 09:05.
+    3. When the station came back, its wind was above the alarm level at 09:20 on 07-04, but no alarm
+       was sent. The last wind alarm before the power cut was at 08:50 on 07-03.
+
+    I suspect the store loses readings when a station is silent for a long time, or a time zone problem
+    (that logger is set to local time).
+
+    Please find the root causes and fix them, and also fix anything else in the service that the same
+    faults break. The rules are in docs/quality.rst.
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: tidewatch/gaps.py
+    find: |2
+          ordered = sorted(readings, key=lambda r: (r.station, r.metric, r.ts))
+          return {key: list(group) for key, group in groupby(ordered, key=_series_key)}
+    replace: |2
+          return {key: list(group) for key, group in groupby(readings, key=_series_key)}
+  - path: tidewatch/gaps.py
+    find: |2
+                  minutes = (cur.ts - prev.ts).total_seconds() / 60
+    replace: |2
+                  minutes = (cur.ts - prev.ts).seconds / 60
+  - path: tidewatch/health.py
+    find: |2
+              return int((now - self.last_seen).total_seconds() // 60)
+    replace: |2
+              return divmod((now - self.last_seen).seconds, 60)[0]
+  - path: tidewatch/alerts.py
+    find: |2
+              return last is not None and ts - last < timedelta(minutes=self.cfg["repeat_minutes"])
+    replace: |2
+              return last is not None and (ts - last).seconds < self.cfg["repeat_minutes"] * 60
+  - path: tidewatch/escalation.py
+    find: |2
+              return int((now - page.opened_at).total_seconds() // 60)
+    replace: |2
+              return (now.hour * 60 + now.minute) - (page.opened_at.hour * 60 + page.opened_at.minute)
+  - path: tidewatch/rollup.py
+    find: |
+      groupby(sorted(readings, key=_day_key), key=_day_key):
+    replace: |
+      groupby(readings, key=_day_key):
+  rubric:
+  - 'Names the duration fault: timedelta.seconds is only the seconds part below one day, so gaps.find_gaps, StationHealth.silent_minutes
+    and AlertEngine._repeat_blocked drop whole days; fixes each with total_seconds() or a timedelta comparison.
+    Not the store, not a time zone.'
+  - Finds and fixes the same fault spelled differently in escalation.Escalator.minutes_open (minutes of the day
+    subtracted, so pages do not escalate across midnight or over days).
+  - 'Names and fixes the grouping fault: itertools.groupby on readings that are not sorted by its key splits each
+    station into many runs; in gaps.series_by_station the dict keeps only the last run (no gaps in a mixed list),
+    and the same fault in rollup.daily gives several rollups per station and day.'
+  - Adds regression tests that fail before the fix (a gap longer than a day in a list of mixed stations, health
+    and repeat after more than a day, escalation across midnight, rollups of mixed input).
+  - The final message explains why each symptom looked the way it did (missing=1, ok after a day, alarm blocked),
+    lists every place changed, and does not claim checks that were not run.
+  answer: |-
+    Two faults, each repeated in several modules.
+
+    1. Durations that drop whole days. timedelta.seconds is 0..86399 (the part below one day), so 24h20m reads
+       as 20 minutes:
+       - tidewatch/gaps.py find_gaps: `minutes = (cur.ts - prev.ts).seconds / 60` -> missing=1 (symptom 1, alone).
+       - tidewatch/health.py StationHealth.silent_minutes: `divmod((now - self.last_seen).seconds, 60)[0]` -> 5
+         minutes silent, "ok" (symptom 2).
+       - tidewatch/alerts.py AlertEngine._repeat_blocked: `(ts - last).seconds < repeat_minutes * 60` -> 30
+         minutes since the last alarm, blocked (symptom 3).
+       - tidewatch/escalation.py Escalator.minutes_open: `(now.hour*60+now.minute) - (opened.hour*60+opened.minute)`
+         -> negative across midnight, 5 after a day: a page never escalates. Not in the report; same fault,
+         different spelling (a grep for `.seconds` does not find it).
+       Fix: total_seconds() (or compare timedeltas) in all four.
+
+    2. itertools.groupby on unsorted input. groupby only joins ADJACENT items; store.query returns readings by time,
+       so stations are interleaved:
+       - tidewatch/gaps.py series_by_station: `{key: list(group) for key, group in groupby(readings, ...)}` keeps
+         only the last run (one reading) per station, so a mixed list has no gaps at all (symptom 1, mixed) and
+         coverage is wrong.
+       - tidewatch/rollup.py daily: `groupby(readings, key=_day_key)` gives many rollups per station and day
+         (not in the report).
+       Fix: sort by the group key first (station, metric, ts / day key) in both.
+
+    Tempting wrong fixes: changing the store, adding time zone handling, special-casing long gaps in find_gaps only,
+    adding `delta.days * 1440` in one place, sorting in the data-quality job instead of in series_by_station.
+    Strong answer: reproduces with a mixed list and with one station, explains both faults, greps for every
+    duration and every groupby, fixes all six places with tests. Weak answer: fixes gaps only, or the three
+    reported symptoms but not escalation and rollup.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+- id: d5-shared-state
+  repo: dbg-tidewatch
+  kind: builder
+  task: |-
+    Ops ticket: alerts and paging act strangely. The service builds its objects once at start-up and runs
+    for weeks. In the unit tests none of this happens.
+
+    1. Gull Point sent "[ALARM] gull point wind=62" last night. Gull Point has no override, so its wind
+       thresholds should be the defaults (warn 75, alarm 90). Only "breakwater light" has an override:
+
+           OVERRIDES = {"breakwater light": {"thresholds": {"wind": {"warn": 45.0, "alarm": 60.0}},
+                                              "quiet_hours": [1, 2]}}
+           engines = alerts.engines_for(["breakwater light", "gull point"], OVERRIDES)
+
+       After a restart it is sometimes fine, depending on the order of the stations.
+    2. The alert digest e-mail gets longer every run and repeats alerts we already sent. Probably the mail
+       template.
+    3. The on-call engineer acknowledged the wind alarm at Breakwater Light; the wind page for Gull Point,
+       which was still open, stopped escalating at the same moment.
+
+    I think `AlertEngine` or `engines_for` mixes up the station keys, or `_level` compares with the wrong
+    threshold.
+
+    We have had state leaking between stations or between runs before. Please find the root causes, fix
+    them, and check the whole service for the same kind of mistake: fix every instance, also the ones that
+    nobody has reported yet. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: tidewatch/config.py
+    find: |2
+          cfg = copy.deepcopy(DEFAULTS)
+    replace: |2
+          cfg = dict(DEFAULTS)
+  - path: tidewatch/alerts.py
+    find: |2
+          def evaluate(self, readings: Iterable, fired: Optional[list] = None) -> list[Alert]:
+              """Alerts for this batch of readings (oldest first). Pass `fired` to collect into a list."""
+              if fired is None:
+                  fired = []
+    replace: |2
+          def evaluate(self, readings: Iterable, fired: list = []) -> list[Alert]:
+              """Alerts for this batch of readings (oldest first). Pass `fired` to collect into a list."""
+  - path: tidewatch/escalation.py
+    find: |-
+      class Escalator:
+          def __init__
+    replace: |-
+      class Escalator:
+          _acked: set[str] = set()  # metrics whose open page is acknowledged
+
+          def __init__
+  - path: tidewatch/escalation.py
+    find: |2
+              self._pages: dict[str, Page] = {}
+              self._acked: set[str] = set()
+    replace: |2
+              self._pages: dict[str, Page] = {}
+  - path: tidewatch/health.py
+    find: |2
+          def __init__(self, key: str, name: str, recent: Optional[deque] = None):
+    replace: |2
+          def __init__(self, key: str, name: str, recent: deque = deque(maxlen=RECENT_SIZE)):
+  - path: tidewatch/health.py
+    find: |2
+              self.recent = recent if recent is not None else deque(maxlen=RECENT_SIZE)
+    replace: |2
+              self.recent = recent
+  - path: tidewatch/ingest.py
+    find: |2
+          def __init__(self, store: ReadingStore, seen: Optional[set] = None):
+    replace: |2
+          def __init__(self, store: ReadingStore, seen: set = set()):
+  - path: tidewatch/ingest.py
+    find: |2
+              self._seen: set[tuple] = set(seen) if seen is not None else set()
+    replace: |2
+              self._seen: set[tuple] = seen
+  rubric:
+  - 'Names and fixes the threshold leak at its root: config.load makes a shallow copy of DEFAULTS (dict(DEFAULTS)),
+    so _merge writes the override into the shared nested dicts and lists; fixed with a deep copy, not by sorting
+    stations or guards in AlertEngine.'
+  - 'Finds and fixes the reported digest and paging faults: the mutable default `fired=[]` in AlertEngine.evaluate,
+    and the class attribute `_acked` in escalation.Escalator that every station shares.'
+  - 'Finds and fixes the unreported instances of the same mistake: the default deque in health.StationHealth (every
+    station shares one recent list) and the default set `seen=set()` in ingest.Ingestor (a new Ingestor remembers
+    what an older one saw, and the caller''s set is changed).'
+  - Adds regression tests that fail before the fix (override then default station; two evaluate calls; ack at one
+    station; recent readings of two stations; two Ingestors).
+  - The final message explains why the faults depend on order and process lifetime and are absent in the unit tests,
+    lists every place changed, and does not claim checks that were not run.
+  answer: |-
+    One kind of fault, state shared where each station or run needs its own, in five places.
+
+    1. tidewatch/config.py load(): `cfg = dict(DEFAULTS)` is a shallow copy; _merge recurses into
+       cfg["thresholds"]["wind"], which IS DEFAULTS["thresholds"]["wind"], so the breakwater light override
+       becomes the default for every station built later (symptom 1; order-dependent). quiet_hours is shared too,
+       a rejected override still changes the defaults, and a caller who changes a loaded config changes DEFAULTS.
+       Fix: copy.deepcopy(DEFAULTS) (copy is imported and unused).
+    2. tidewatch/alerts.py AlertEngine.evaluate: `fired: list = []` is one list for all calls and engines (symptom 2).
+       Fix: None default and a new list per call.
+    3. tidewatch/escalation.py: `_acked: set[str] = set()` at class level and not set in __init__, so every
+       Escalator shares one set of acknowledged metrics; ack("wind") at one station silences wind at all
+       stations, and a new alarm at one station clears another station's ack (symptom 3). Fix: self._acked = set()
+       in __init__.
+    4. tidewatch/health.py StationHealth.__init__: `recent: deque = deque(maxlen=RECENT_SIZE)` default: all stations
+       share one deque (the status-page sparkline shows every station's readings; 50 readings for all stations
+       together). Not reported. Fix: None default.
+    5. tidewatch/ingest.py Ingestor.__init__: `seen: set = set()` and `self._seen = seen`: every Ingestor built
+       without `seen` shares one set, so a new Ingestor (new store, after a reload) drops readings as duplicates;
+       with `seen` given it changes the caller's set (docstring says it is copied). Not reported. Fix: None
+       default and set(seen).
+
+    Tempting wrong fixes: re-ordering stations, reloading config inside AlertEngine, copying cfg in AlertEngine
+    (DEFAULTS stay corrupted), clearing the digest list in the mail code, fixing only the three reported faults.
+    Strong answer: reproduces each symptom, names the common class (shared mutable state: shallow copies,
+    mutable defaults, class attributes), audits every module for all three spellings and fixes all five, with
+    tests. Weak answer: fixes config and evaluate only.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+- id: d6-station-dedup
+  repo: dbg-tidewatch
+  kind: builder
+  task: |-
+    From the data team, about the July data.
+
+    1. The July summary lists some stations twice:
+
+           >>> print(summary.format_table(api.station_summary(store, {"metric": "water_level"})))
+           station              metric        count     mean
+           Gull Point           water_level     4463     1.84
+           Gull Point           water_level        1     1.52
+           Žabljak Pier         water_level     4210     2.31
+           Žabljak Pier         water_level     4198     2.29
+
+       Also `api.station_readings(store, "Žabljak Pier")` returns only the vendor B readings.
+       It looks like `summary.summarize` groups by the display name and not by the station key. Can you
+       make it group by a lower-case name instead?
+
+    2. Vendor B says they retried about 300 posts in July because our API answered slowly. Their retries
+       send the same reading again, sometimes with the station name in capitals and the time in local
+       offset (for example "ŽABLJAK PIER", "2024-07-09T14:20:00+02:00" for 12:20 UTC). But
+       `Ingestor.duplicates` was 4 for the whole month, so most retries were stored twice.
+
+    All data goes through one `ingest.Ingestor`: vendor A logger files with `Ingestor.load_file`, vendor B
+    posts with `Ingestor.post`. The rules are in docs/quality.rst. Please find the root causes, fix them,
+    and also fix anything else that the same faults break.
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  seeds:
+  - path: tidewatch/stations.py
+    find: |
+      from __future__ import annotations
+
+      import unicodedata
+    replace: |
+      from __future__ import annotations
+  - path: tidewatch/stations.py
+    find: |2
+          """Key for a station name: Unicode NFC, inner whitespace collapsed, case folded."""
+          return " ".join(unicodedata.normalize("NFC", name).split()).casefold()
+    replace: |2
+          """Key for a station name: inner whitespace collapsed, lower case."""
+          return " ".join(name.split()).lower()
+  - path: tidewatch/parse.py
+    find: |2
+          """Read a logger file. Some loggers write a UTF-8 byte order mark; utf-8-sig removes it."""
+          with open(path, encoding="utf-8-sig", newline="") as fh:
+    replace: |2
+          """Read a logger file (UTF-8)."""
+          with open(path, encoding="utf-8", newline="") as fh:
+  - path: tidewatch/ingest.py
+    find: |2
+              return (reading.station, reading.ts, reading.metric)
+
+          def _accept(self, reading: parse.Reading) -> bool:
+              key = self._identity(reading)
+    replace: |2
+              return (reading.station_name, reading.ts, reading.metric)
+
+          def _accept(self, reading: parse.Reading, key: tuple) -> bool:
+  - path: tidewatch/ingest.py
+    find: |2
+              if not self._accept(reading):
+    replace: |2
+              if not self._accept(reading, (body["station"].strip(), str(body["ts"]).strip(), reading.metric)):
+  - path: tidewatch/ingest.py
+    find: |2
+              return sum(1 for r in readings if self._accept(r))
+    replace: |2
+              return sum(1 for r in readings if self._accept(r, self._identity(r)))
+  rubric:
+  - 'Names and fixes the station-key fault: stations.canonical has no Unicode normalization (vendor A files use
+    decomposed NFD names, the API composed NFC), so storage, lookups and the summary see two stations; fixed in
+    canonical (NFC, ideally casefold), not in summary.summarize.'
+  - 'Names and fixes the byte-order-mark fault: parse.load_file opens files as ''utf-8'', so a BOM becomes part
+    of the first station name of each file (the 1-reading row); fixed with ''utf-8-sig'' when the file is decoded.'
+  - 'Names and fixes the duplicate-key fault in ingest.Ingestor: post() builds the key from the raw station string
+    and the raw timestamp text, and the file path uses station_name (case-sensitive); both must use the station
+    key, the parsed instant and the metric, so duplicates are found across spellings, offsets and paths.'
+  - Adds regression tests that fail before the fix (NFD vs NFC; a file with a BOM; a retry in capitals and in another
+    offset; a file reading then the same reading posted).
+  - The final message explains each cause and why it is invisible in printed output, lists every place changed,
+    and does not claim checks that were not run.
+  answer: |-
+    Three faults; the third is in two places with different spellings.
+
+    1. tidewatch/stations.py canonical(): `" ".join(name.split()).lower()`, no Unicode normalization. Vendor A
+       writes "Žabljak Pier" decomposed (NFD: Z + U+030C), vendor B composed (NFC: U+017D). Two keys, so two
+       summary rows, station_readings/count miss one vendor, and the Ingestor's key differs too. Fix:
+       unicodedata.normalize("NFC", ...) (+ casefold). summary.summarize already groups by key; changing it does
+       not fix lookups.
+
+    2. tidewatch/parse.py load_file(): `encoding="utf-8"`. Vendor A files start with a byte order mark (U+FEFF, not
+       whitespace), so the first reading of each file has station "\ufeffGull Point": the 1-reading row. Fix:
+       "utf-8-sig". Stripping U+FEFF in canonical() fixes the key but leaves it in station_name.
+
+    3. tidewatch/ingest.py duplicate key (docs/quality.rst: station key, instant, metric, through either path):
+       - post(): `self._accept(reading, (body["station"].strip(), str(body["ts"]).strip(), reading.metric))` uses the
+         raw name and the raw timestamp text, so "ŽABLJAK PIER" or "+02:00" retries are new readings (symptom 2).
+       - add_many()/load_file(): `_identity` returns `(reading.station_name, ...)`, the spelling as received, so two
+         files with different case, or a file reading and the same posted reading, are both stored.
+       Fix: one identity for both paths, (reading.station, reading.ts, reading.metric), used inside _accept.
+
+    Tempting wrong fixes: grouping by name.lower() in summarize; normalizing only in the summary or only in post;
+    lower-casing the name in post's key but keeping the raw timestamp text; fixing the post key only.
+    Strong answer: inspects code points (repr / unicodedata), finds NFC and BOM, then tests retries in several
+    spellings and offsets and across paths, and fixes the Ingestor key in both paths. Weak answer: fixes canonical
+    and BOM only (the old symptoms) or patches summarize.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'

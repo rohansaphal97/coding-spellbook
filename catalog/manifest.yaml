@@ -8,24 +8,15 @@
 #   other items), hand (written in this repo; default for own rows). pending: a hand-written file that is
 #   not written yet; allowed only before v1.0.0.
 items:
-- id: ecc:skill:api-design
-  source: everything-claude-code
-  kind: skill
-  upstream: skills/api-design/
-  dest: skills/api-design/
-  job: api-design
-  status: provisional
-  changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
 - id: ecc:skill:backend-patterns
   source: everything-claude-code
   kind: skill
   upstream: skills/backend-patterns/
   dest: skills/backend-patterns/
   job: api-design
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Needed by postgres-patterns. Lost the api-design eval (tie, more tokens).'
 - id: ecc:skill:coding-standards
   source: everything-claude-code
   kind: skill
@@ -81,18 +72,18 @@ items:
   upstream: skills/deployment-patterns/
   dest: skills/deployment-patterns/
   job: deploy-ci-cd
-  status: provisional
+  status: adopted
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Deploy-ci-cd pick by the tie rule: all candidates tied, fewest tokens. No candidate beat the no-skill baseline, and each had one harmful run. See evals/results/deploy-ci-cd/summary.md.'
 - id: ecc:skill:docker-patterns
   source: everything-claude-code
   kind: skill
   upstream: skills/docker-patterns/
   dest: skills/docker-patterns/
   job: deploy-ci-cd
-  status: provisional
+  status: adopted
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Part of the deploy-ci-cd pick, with deployment-patterns (the eval arm used both).'
 - id: ecc:skill:e2e-testing
   source: everything-claude-code
   kind: skill
@@ -153,9 +144,9 @@ items:
   upstream: skills/python-testing/
   dest: skills/python-testing/
   job: test-driven-development
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Needed by the python-review command. Lost the test-driven-development eval (tie, more tokens).'
 - id: ecc:skill:regex-vs-llm-structured-text
   source: everything-claude-code
   kind: skill
@@ -215,9 +206,9 @@ items:
   upstream: skills/tdd-workflow/
   dest: skills/tdd-workflow/
   job: test-driven-development
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Needed by tdd-guide. Lost the test-driven-development eval (tie, more tokens).'
 - id: ecc:agent:architect
   source: everything-claude-code
   kind: agent
@@ -278,9 +269,9 @@ items:
   upstream: agents/planner.md
   dest: agents/planner.md
   job: implementation-planning
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Needed by the orchestrate and plan commands. Tied in the implementation-planning eval; the pick is pstack:skill:architect (fewest tokens).'
 - id: ecc:agent:python-reviewer
   source: everything-claude-code
   kind: agent
@@ -314,9 +305,9 @@ items:
   upstream: agents/tdd-guide.md
   dest: agents/tdd-guide.md
   job: test-driven-development
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Needed by the orchestrate command and build-error-resolver.'
 - id: ecc:command:build-fix
   source: everything-claude-code
   kind: command
@@ -377,9 +368,9 @@ items:
   upstream: commands/plan.md
   dest: commands/plan.md
   job: implementation-planning
-  status: provisional
+  status: part
   changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
+  reason: 'Starts the planner agent. The implementation-planning pick is pstack:skill:architect.'
 - id: ecc:command:python-review
   source: everything-claude-code
   kind: command
@@ -408,15 +399,6 @@ items:
   changed: false
   reason: 'Kept from the ECC plugin. Note: its optional --instincts flag and related-commands list name ECC instinct commands
     and continuous-learning-v2, which the spellbook does not include.'
-- id: ecc:command:tdd
-  source: everything-claude-code
-  kind: command
-  upstream: commands/tdd.md
-  dest: commands/tdd.md
-  job: test-driven-development
-  status: provisional
-  changed: false
-  reason: Kept from the ECC plugin. Eval pending for this job.
 - id: ecc:command:test-coverage
   source: everything-claude-code
   kind: command
@@ -579,9 +561,9 @@ items:
   upstream: skills/debugging-and-error-recovery/
   dest: skills/debugging-and-error-recovery/
   job: debugging
-  status: provisional
+  status: adopted
   changed: false
-  reason: 'Gap: no installed skill covers general debugging. Eval pending.'
+  reason: 'Debugging pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens of the two candidates. See evals/results/debugging/summary.md.'
 - id: addy:skill:deprecation-and-migration
   source: addyosmani-agent-skills
   kind: skill
@@ -685,6 +667,42 @@ items:
   status: adopted
   changed: false
   reason: Checks that a performance measurement is sound.
+- id: pstack:skill:tdd
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/tdd/
+  dest: skills/tdd/
+  job: test-driven-development
+  status: adopted
+  changed: false
+  reason: 'Test-driven-development pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/test-driven-development/summary.md. Note: it is a bug-fix TDD skill that runs only when called; the "/tdd" hints in the plan, e2e and python-review commands now open it, not the ECC tdd command.'
+- id: pstack:skill:principle-boundary-discipline
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/principle-boundary-discipline/
+  dest: skills/principle-boundary-discipline/
+  job: api-design
+  status: adopted
+  changed: false
+  reason: 'API-design pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/api-design/summary.md.'
+- id: pstack:skill:architect
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/architect/
+  dest: skills/architect/
+  job: implementation-planning
+  status: adopted
+  changed: false
+  reason: 'Implementation-planning pick by the tie rule: tied with the other candidates, fewest tokens; better than the no-skill baseline (95% interval above 0). See evals/results/implementation-planning/summary.md. Note: it mentions an arena skill that the plugin does not ship.'
+- id: pstack:skill:figure-it-out
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/figure-it-out/
+  dest: skills/figure-it-out/
+  job: implementation-planning
+  status: adopted
+  changed: false
+  reason: 'Part of the implementation-planning pick, with architect (the eval arm used both). Note: it names pstack skills that the plugin does not ship (poteto-mode, arena, foundational-thinking and the principle skills); rules/principles.md holds the principles as rules.'
 - id: pstack:skill:how
   source: cursor-pstack
   kind: skill
@@ -888,19 +906,19 @@ items:
     model: sonnet
     access: edit
 - id: persona:devops-engineer
-  source: addyosmani-agent-skills
+  source: everything-claude-code
   kind: agent
-  upstream: skills/ci-cd-and-automation/SKILL.md
+  upstream: skills/deployment-patterns/SKILL.md
   dest: agents/persona-devops-engineer.md
   job: persona-devops-engineer
-  status: provisional
+  status: derived
   changed: true
   change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added; the upstream
     prompt texts follow unchanged, joined in the order upstream, upstream_extra.
-  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Provisional prompt; the deploy/CI-CD
-    eval picks the final prompt from three candidates (Addy CI/CD + shipping, the same + observability, ECC deployment + docker).
+  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Its prompt text is the deploy-ci-cd
+    pick (ECC deployment + docker), chosen by the tie rule; see evals/results/deploy-ci-cd/summary.md.
   upstream_extra:
-  - skills/shipping-and-launch/SKILL.md
+  - skills/docker-patterns/SKILL.md
   build: persona
   persona:
     model: sonnet

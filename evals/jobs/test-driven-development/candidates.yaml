@@ -1,0 +1,18 @@
+# Arms of the test-driven-development eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: ecc-tdd
+  catalog_id: everything-claude-code:skill:tdd-workflow
+  files:
+  - everything-claude-code:skills/tdd-workflow/SKILL.md
+  - everything-claude-code:skills/python-testing/SKILL.md
+- id: addy-tdd
+  catalog_id: addyosmani-agent-skills:skill:test-driven-development
+  files:
+  - addyosmani-agent-skills:skills/test-driven-development/SKILL.md
+- id: pstack-tdd
+  catalog_id: cursor-pstack:skill:tdd
+  files:
+  - cursor-pstack:pstack/skills/tdd/SKILL.md

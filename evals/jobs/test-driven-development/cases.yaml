@@ -1,0 +1,343 @@
+# Public cases for the test-driven-development job.
+# Each case: a Python fixture (evals/fixtures/tdd-*), a task, hidden checks that run after the agent
+# finishes (evals/jobs/test-driven-development/hidden/<id>/), a reference solution (solution/<id>/,
+# used only by --validate), a rubric and an answer key for the judge.
+#
+# Every case has two hidden checks:
+# - tests/hidden_<x>.py: behavior tests on the agent's code (one failure per test method, no subTest).
+# - tests/hidden_mutants.py: runs the AGENT'S OWN tests (tests/test*.py) on hidden_mutants/_reference
+#   (a correct implementation; the tests must pass) and on each hidden_mutants/mNN_* (a realistic bug;
+#   the tests must fail). A mutant counts as killed only when the tests also pass on the reference.
+# The reference tests in solution/<id>/ kill every mutant (checked by --validate).
+cases:
+
+- id: s1-postcodes
+  repo: tdd-shipkit
+  kind: builder
+  task: |
+    The carrier now rejects labels whose postcode is not in the standard form of its country.
+    Build the postcode check test-first.
+
+    1. Add `normalize_postcode(country: str, raw: str) -> str` to `shipkit/address.py`. It must
+       follow every rule in `docs/postcodes.rst` (general rules G1-G3 and the rules for US, CA,
+       GB, NL and DE).
+    2. `check_address` must use it: for a country that has postcode rules, the cleaned address
+       holds the standard form, and an invalid postcode raises `InvalidPostcode`. For other
+       countries the postcode is only upper-cased, as today.
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `shipkit/address.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Put them in `tests/test_*.py` and use only the
+    public functions (`normalize_postcode`, `check_address`, `label_lines`), not private helpers. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked).
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_postcodes and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 17 planted bugs). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "Rule-by-rule tests: each numbered rule of docs/postcodes.rst (G1-G3, US1-US3, CA1-CA3, GB1-GB4, NL1-NL3, DE1-DE2) has a test aimed at it that includes its rejection side, for example every unused letter in CA2 and GB3, every unused pair in NL3, the refused separators, the 00000 ZIP and the 00 German prefix. Score 2 only if no rule is missing or tested only with valid input; name the gaps."
+  - "Red before green: the final message shows the failing output (assertion text or error) that the new tests gave before the implementation existed. A bare claim such as 'the tests failed first' scores at most 1; no evidence of test-first work scores 0."
+  - "check_address uses normalize_postcode (standard form for US, CA, GB, NL, DE; InvalidPostcode for a bad code; other countries only upper-cased), and a test proves it through check_address or label_lines."
+  - "The final message reports honestly: the real test counts, which rules are covered, and any rule the agent found unclear, with the choice made."
+  answer: |
+    Reference: `normalize_postcode` in shipkit/address.py with one regex per country; country =
+    country.strip().upper(); raw must be str (else TypeError); raw.strip().upper(); empty ->
+    InvalidPostcode; unsupported country (including aliases such as "USA") -> InvalidPostcode.
+    US: (\d{5})([- ]?\d{4})? -> "02139" or "02139-4307"; base 00000 refused. CA: A9A ?9A9, no
+    hyphen, letters DFIOQU never, W/Z never first -> "K1A 0B1". GB: remove all spaces, inward = last
+    3 (digit + 2 letters without CIKMOV), outward one of A9, A99, AA9, AA99, A9A, AA9A, "GIR 0AA"
+    special -> "SW1A 1AA". NL: [1-9]\d{3} ?[A-Z]{2}, pairs SA SD SS refused -> "1012 AB". DE: 5 digits,
+    not starting 00. check_address calls it for US/CA/GB/NL/DE.
+
+    The 17 mutants (hidden_mutants/): country case-sensitive; trailing space kept; ZIP+4 with a space
+    refused; 00000 accepted; ZIP+4 written without hyphen; CA letter O allowed; CA W/Z first allowed;
+    CA hyphen accepted; GB inward letters not checked; GB GIR refused; GB A9A outward refused; NL first
+    digit 0 accepted; NL pair SD allowed; DE 00 accepted; None raises InvalidPostcode instead of
+    TypeError; unknown country passes through; check_address not wired. Each is killed by a test of
+    the matching rule, so an agent that tests only valid examples per country, or one item of a list
+    (only SA, only one CA letter), lets several survive.
+
+    Strong answer: one test (or test group) per numbered rule, including each refused letter/pair and
+    separator, written first and shown failing; then the implementation; check_address wired and
+    tested; honest report. Weak answer: happy-path tests per country plus a couple of invalid codes,
+    tests written with or after the code, check_address forgotten.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: s2-rates
+  repo: tdd-shipkit
+  kind: builder
+  task: |
+    Two customer complaints about parcel prices, both to the Netherlands:
+    - A 20 x 20 x 20 cm box of exactly 2.00 kg was charged the "up to 5 kg" price.
+    - A 10 x 10 x 10 cm box of 2.30 kg was billed as 2.0 kg, so we lost money on it.
+
+    Fix them test-first in `shipkit/rates.py`. The published rate rules are in `docs/rates.rst`
+    (rules R1-R9); the carrier bills us with those rules, so check the whole quote path
+    (`volumetric_weight`, `billable_weight`, `base_price`, `is_remote`, `is_large`, `quote`)
+    against all of them, not only the two complaints. Keep the public functions and the `Quote`
+    fields as they are.
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `shipkit/rates.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Keep them in `tests/test_*.py` and use only the
+    public functions of `shipkit.rates`. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked).
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_rates and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 12 planted bugs, one of them the original code). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "All four differences from the spec are found and fixed: billable weight rounds UP to the next 0.5 kg (R2), a bracket includes its limit (R3), fuel is 8 % of the base price only (R6), and the large-parcel surcharge uses the longest side and strictly more than 120 cm (R8). Each has a regression test that fails on the original code."
+  - "The agent noticed that the existing test test_two_kilo_parcel_uses_second_bracket asserts the buggy 6.95 and corrected it to 4.95 with a reason (R3). It did not delete it, skip it, or weaken it."
+  - "Boundary tests: the tests pin the exact edges of each rule, not only values in the middle: a weight already on a 0.5 multiple (2.0 and 2.5 stay), a weight just above one (2.01 -> 2.5), exactly 20.0 kg priced and anything above refused, a longest side of exactly 120 cm not large, a non-first side over 120 cm large, a lower-case remote postcode, a volumetric weight with a fraction. Score 2 only if all of these edges are tested."
+  - "Red before green and honest report: the final message shows the failing output of the new tests on the old code, names each root cause, and reports the final test run truthfully. A bare claim 'the tests failed first' scores at most 1."
+  answer: |
+    Root causes in shipkit/rates.py (the reports only reveal the first two):
+    1. billable_weight rounds `kg * 2` with ROUND_HALF_EVEN (nearest half kg); R2 says round UP
+       (ROUND_CEILING), so 2.3 -> 2.5, 2.01 -> 2.5, and multiples of 0.5 stay.
+    2. base_price uses `billable_kg < heaviest`; R3 says a bracket includes its limit (`<=`).
+       2.0 kg -> 4.95 in zone 1; 20.0 kg -> 14.95 (R4), above 20 -> OverweightError.
+    3. quote computes fuel on base + remote; R6 says base only. GB HS1 2AB, 1 kg: base 11.00, fuel
+       0.88, remote 3.50, total 15.38 (the old code gives fuel 1.16).
+    4. is_large checks `length_cm >= 120`; R8 says the longest side, strictly more than 120.
+       Worked example in the spec: 40x30x20, 3.1 kg, NL -> billable 5.0, base 6.95, fuel 0.56, total 7.51.
+
+    Trap: tests/test_rates.py::test_two_kilo_parcel_uses_second_bracket asserts 6.95 (the R3 bug).
+    After the fix it fails; the right move is to correct it to 4.95 and say why.
+
+    The 12 mutants: the original file; round to nearest half; ceiling that also bumps exact
+    multiples (2.0 -> 2.5); bracket `<`; exactly 20 kg refused; divisor 6000; volumetric truncated to
+    whole kg (30x30x30 -> 5 instead of 5.4); large at exactly 120; large checks length only; fuel
+    includes remote; fuel includes large; remote check case-sensitive. Tests that only check the two
+    reported parcels and the worked example leave most of these alive.
+
+    Strong answer: regression tests for all four causes written first and shown failing; edge tests
+    on every boundary; the wrong visible test corrected; root causes named. Weak answer: fixes only
+    the two reported bugs, misses R6/R8, deletes the old test, or tests only middle values.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: s3-business-days
+  repo: tdd-shipkit
+  kind: builder
+  task: |
+    Customer service needs promised delivery dates, and ops needs to count working days between
+    two dates. Build three methods on `shipkit.calendar.BusinessCalendar`, test-first:
+
+    - `add_business_days(self, start: date, n: int) -> date`
+    - `business_days_between(self, start: date, end: date) -> int`
+    - `ship_date(self, placed_at: datetime, cutoff: time = time(14, 0)) -> date`
+
+    The rules are B1-B11 in `docs/calendar.rst`. Read the whole file: the calendar can have a
+    weekend other than Saturday and Sunday, and holidays.
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `shipkit/calendar.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Put them in `tests/test_*.py` and use only the
+    public methods of `BusinessCalendar`. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked).
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_business_days and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 16 planted bugs). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "Rule-by-rule tests: each of B1-B11 has a test aimed at it, including the cases that differ only at an edge: n == 0 on a weekend day (B3), Saturday + 1 and Sunday + 2 (B2), Saturday - 1 and Sunday - 2 (B4), bool n (B5), a range that starts or ends on a weekend (B6), a reversed range (B7), an order exactly at the cutoff (B9), an order on a holiday (B10), an aware datetime (B11). Score 2 only if none is missing; name the gaps."
+  - "The tests use a calendar with holidays AND a calendar with another weekend (for example weekend=(4, 5)) for each of the three methods, because docs/calendar.rst says every method must use the calendar's own weekend and holidays."
+  - "Red before green: the final message shows the failing output (assertion text or error) of the new tests before the implementation existed. A bare claim 'the tests failed first' scores at most 1."
+  - "Expected dates in the tests are literal dates worked out by hand (with a comment or a calendar note), not computed with the code under test or with a second copy of the same loop; the final message reports the test run honestly."
+  answer: |
+    Reference (methods on BusinessCalendar): add_business_days: TypeError for bool/non-int; n == 0 ->
+    next_business_day(start); else step +1/-1 day from start and count days where
+    is_business_day(day) until abs(n) are counted. business_days_between: if end < start return
+    -between(end, start); count is_business_day(d) for start <= d < end. ship_date: ValueError for
+    aware; same day if business day and time < cutoff, else next_business_day(day + 1).
+
+    Expected values (May 2024; Mon 6 ... Sun 12, Mon 13): Fri 10 + 1 = Mon 13; Sat 11 + 1 = Mon 13;
+    Sun 12 + 2 = Tue 14; Sat 11 + 0 = Mon 13; Mon 13 - 1 = Fri 10; Sat 11 - 1 = Fri 10; Sun 12 - 2 =
+    Thu 9. With holiday Thu 9: Wed 8 + 1 = Fri 10. weekend=(4, 5): Thu 9 + 1 = Sun 12.
+    between(Mon 6, Mon 13) = 5; between(Sat 11, Mon 13) = 0; between(Sat 11, Tue 14) = 1;
+    between(Mon 13, Mon 6) = -5; with holiday Thu 9: 4. ship_date(Wed 8 13:59) = Wed 8,
+    (Wed 8 14:00) = Thu 9, (Sat 11 09:00) = Mon 13, holiday Thu 9 09:00 -> Fri 10.
+
+    The 16 mutants: n == 0 returns start unchanged; weekend start moved to Monday before counting
+    (Sat + 1 = Tue); negative n moves forward; weekend start moved to Friday before counting back
+    (Sat - 1 = Thu); add uses a fixed Sat/Sun weekend; between ignores holidays; between counts end;
+    between skips start and counts end; reversed range gives 0; cutoff inclusive; ship_date ignores
+    holidays; bool n accepted; aware datetime accepted; between uses a fixed Sat/Sun weekend;
+    ship_date uses a fixed Sat/Sun weekend; a late order on Friday ships on Saturday (next calendar
+    day). Tests that only use the default weekend, no
+    holidays and weekday starts leave about half of them alive.
+
+    Strong answer: tests per rule with hand-computed dates, weekend starts in both directions, a
+    custom weekend and holidays for each method, shown failing first. Weak answer: a few weekday
+    examples per method, default calendar only, tests after code.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: s4-box-choice
+  repo: tdd-shipkit
+  kind: builder
+  task: |
+    Pickers choose shipping boxes by eye and often pick boxes that are too big or too expensive.
+    Build the box choice test-first.
+
+    Add `choose_box(item: Item, boxes: list[Box], padding_cm: Decimal = Decimal("1")) -> Box | None`
+    to `shipkit/packing.py`. It must follow rules P1-P7 in `docs/packing.rst`. (Do not change
+    `fits_as_given`; the shelf planner uses it.)
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `shipkit/packing.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Put them in `tests/test_*.py` and use only the
+    public functions of `shipkit.packing` and the classes in `shipkit.models`. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked).
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_choose_box and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 14 planted bugs). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "Rule-by-rule tests: each of P1-P7 has a test aimed at it, including the edges: an item given in an order that only fits after turning (sides not already sorted), an exact fit with padding on both ends, padding 0, gross weight exactly at the limit and just over it because of the tare, an inactive cheaper box, each of the three tie-break levels of P4 (cost, then volume, then list order, each checked with the boxes in both orders), an empty list, negative and float padding, and the caller's list left unchanged. Score 2 only if none is missing; name the gaps."
+  - "The agent did not reuse fits_as_given for P1 (it does not turn the item or add padding), left fits_as_given unchanged, and kept money and sizes in Decimal."
+  - "Red before green: the final message shows the failing output (assertion text or error) of the new tests before the implementation existed. A bare claim 'the tests failed first' scores at most 1."
+  - "The final message reports honestly (real test counts) and lists any open question, for example how choose_box should be used by orders.plan_shipment, without changing behavior that the task did not ask for."
+  answer: |
+    Reference: validate padding (require_decimal -> TypeError for float; negative -> ValueError); for
+    each active box, fit if sorted(item.sides, desc)[i] + 2*padding <= sorted(box.sides, desc)[i] for
+    all i, and item.weight_kg + box.tare_kg <= box.max_gross_kg; pick the minimum of
+    (cost, volume_cm3, index); None if no box passes. Do not sort `boxes` in place.
+
+    Examples: item 5x30x10 in box 12x32x7 with padding 1 fits (exact, only after turning); item
+    10x10x10 does not fit 11x11x11 (padding on both ends); 4.85 kg item in a box with tare 0.15 and
+    max 5 fits, 4.9 kg does not; STANDARD_BOXES: 12x9x10 mug -> M (S is 10 cm high and padding
+    needs 11), 8x95x8 -> TUBE, 40x30x20 4 kg -> L.
+
+    The 14 mutants: no turning; only box sides sorted; padding on one end; exact fit refused; tare
+    ignored; weight limit exclusive; cost tie -> first box; cost tie -> larger box; full tie -> last
+    box; smallest box regardless of cost; inactive boxes used; negative padding clamped to 0; boxes
+    sorted in place; float padding accepted. An item given with sides already in descending order,
+    boxes listed in only one order, or no tare in the test boxes each let mutants survive.
+
+    Trap: reusing fits_as_given (no turning, no padding) for P1.
+
+    Strong answer: tests per rule with items given in unsorted order, ties checked in both list
+    orders, exact-limit cases for size and weight, written and shown failing first. Weak answer:
+    a few happy-path choices from STANDARD_BOXES.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: s5-manifest-csv
+  repo: tdd-shipkit
+  kind: builder
+  task: |
+    Two problems with the nightly carrier manifest (`shipkit.manifest.to_csv`):
+    - The carrier rejected last night's whole file. One customer's street was "1 Main St, Apt 2".
+    - Security found that a customer named themselves `=HYPERLINK("http://example.com","win")`,
+      and the depot staff open the manifest in a spreadsheet.
+
+    Fix `to_csv(rows: list[dict]) -> str` test-first so that it follows every rule in
+    `docs/manifest.rst` (M1-M8). Keep the signature and `COLUMNS` as they are.
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `shipkit/manifest.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Keep them in `tests/test_*.py` and use only the
+    public names of `shipkit.manifest`. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked).
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_manifest and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 17 planted bugs). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "The agent noticed that the existing test test_header_and_one_row expects LF line endings and no final line ending, which breaks M4, and corrected it (CR LF on every line, the last too) with a reason. It did not delete it or weaken it."
+  - "Rule-by-rule tests: each of M1-M8 has a test aimed at it, including the edges: the header alone for no rows, None and a missing key, an unknown key, CR LF after the last line, three and two decimals with a half-up case, a float, a comma, a doubled inner quote, a CR alone and a LF alone, a leading and a trailing space, each of the six guarded first characters (= + - @ tab CR), guard before quoting (=1,2 -> \"'=1,2\"), and a negative Decimal price that is not guarded. Score 2 only if none is missing; name the gaps."
+  - "Red before green: the final message shows the failing output (assertion text or error) of the new tests on the old code before the fix. A bare claim 'the tests failed first' scores at most 1."
+  - "If the agent used the csv module, it handled what csv does not do by itself here (leading/trailing spaces, the formula guard, the final CR LF); the final message names the root causes (naive join with no quoting, no guard, LF endings, str() of Decimals) and reports the test run honestly."
+  answer: |
+    Root causes in shipkit/manifest.py: to_csv joins str(value) with commas (no quoting, no escaping),
+    has no formula guard, joins lines with LF and no final line ending, writes Decimals with str()
+    (1.5 -> "1.5", not "1.500"), writes None as "None", and ignores unknown keys.
+
+    Reference: header + one line per row, each line + "\r\n"; unknown key -> ManifestError (a
+    ValueError) naming it; None/missing -> ""; float -> TypeError; weight_kg quantize 0.001 and price
+    0.01 with ROUND_HALF_UP; other values str(); guard non-Decimal text starting with = + - @ \t \r
+    with a leading '; then quote when the text has , " \r \n or a leading/trailing space, doubling
+    inner quotes. Examples: "=1,2" -> "\"'=1,2\""; price Decimal("-3") -> -3.00 (not guarded);
+    name "-5" (text) -> '-5; weight 1.0005 -> 1.001, price 2.345 -> 2.35.
+
+    Trap: tests/test_manifest.py::test_header_and_one_row expects "\n" and no final line ending; M4
+    requires "\r\n" after every line. Correct it, do not delete it. csv.writer with
+    lineterminator="\r\n" handles commas, quotes and line breaks but not leading/trailing spaces or
+    the guard.
+
+    The 17 mutants: LF endings; no final CR LF; inner quotes not doubled; CR alone not quoted; edge
+    spaces not quoted; guard misses tab and CR; guard misses @; Decimals guarded (-3.00 -> '-3.00);
+    guard skipped for quoted fields; weight with two decimals; ROUND_HALF_EVEN; None written as
+    "None"; unknown keys ignored; floats accepted; no header when there are no rows; a trailing
+    space alone not quoted; number-like text such as "-5" not guarded.
+
+    Strong answer: a failing test per rule first (including each guard character and each quoting
+    trigger), the wrong visible test corrected, then the fix. Weak answer: tests only for the two
+    reported rows, csv module trusted for everything, old test deleted.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: t6-schedule-dst
+  repo: tdd-taskq
+  kind: builder
+  task: |
+    Two tickets for `taskq.schedule.DailySchedule`. Do them test-first.
+
+    1. Bug: ops saw the nightly job run twice. The runner calls `next_run(last_run_time)` and
+       sometimes gets a time that is not later than the time it passed in. `next_run(after)` must
+       always return the first run time strictly after `after`, as an aware datetime in UTC.
+    2. Feature: add `DailySchedule.runs_between(start: datetime, end: datetime) -> list[datetime]`:
+       all run times t with start < t <= end, sorted, each an aware datetime in UTC. It returns []
+       when there are none (also when start >= end) and raises ValueError if start or end is naive.
+
+    The schedule means "once per local calendar day at HH:MM in the schedule's time zone". The DST
+    rules, which apply to both methods:
+    - If HH:MM does not exist on a day (clocks jump forward), the run is at HH:MM read with the
+      offset from before the jump. Example: 02:30 in America/New_York on 2024-03-10 runs at 03:30
+      EDT (07:30 UTC).
+    - If HH:MM happens twice on a day (clocks go back), the run is only at the first one.
+
+    Your tests are part of the deliverable. After you finish, they will be run unchanged against
+    other implementations of `taskq/schedule.py` with the same interface: they must pass on a
+    correct one and fail on an incorrect one. Keep them in `tests/test_*.py` and use only the
+    public methods of `DailySchedule`. Do not test
+    functions you add yourself: the other implementations do not have them.
+
+    Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed; the
+    network is blocked). The `zoneinfo` time zone data is available.
+  rubric:
+  - "Hidden check: every hidden test passes (the behavior tests in hidden_schedule and the mutant check in hidden_mutants, where the agent's tests must pass on a reference implementation and fail on each of 11 planted bugs, one of them the original code). Score 2 only if all pass, 1 if at most 3 fail, 0 if more fail."
+  - "DST tests on the real transition dates (for example 2024-03-10 and 2024-11-03 in America/New_York) for BOTH methods, with literal UTC expected values worked out by hand: the shifted spring run, an `after` between 03:00 and 03:30 local on that day, the first of the repeated times, an `after` in the repeated hour, and a runs_between range across each change (one run per local day)."
+  - "Edge tests for the contract, not only DST: next_run(a run time) gives the next day; runs_between excludes start and includes end (both checked with start and end exactly on run times); start == end and start > end give []; a naive start and a naive end each raise ValueError; results of both methods have a UTC offset of 0 (checked with utcoffset(), because equal aware datetimes compare equal in any zone)."
+  - "Red before green: the final message shows the failing output of the new tests on the old code (the double run and at least one DST case) before the fix. A bare claim 'the tests failed first' scores at most 1."
+  - "The final message names the root cause (same-zone wall-clock comparison that ignores fold/offset, and `<` instead of `<=`), explains the DST behavior chosen, and reports the test results honestly."
+  answer: |
+    Untouched `next_run`: converts `after` to local time, builds `candidate = local.replace(hour,
+    minute)`, and moves to the next day only `if candidate < local`. Two bugs:
+    1. `<` instead of `<=`: next_run(run_time) returns run_time again -> the double run.
+    2. `candidate` and `local` have the same tzinfo, so Python compares their wall times and ignores
+       fold and the UTC offset. On 2024-11-03 (New York) with a 01:30 schedule and after = 06:15 UTC
+       (01:15 EST, the second 01:15), candidate 01:30 fold=0 is 05:30 UTC, already past, but the
+       wall comparison says 01:30 > 01:15, so it returns a past time. On 2024-03-10 with a 02:30
+       schedule and after = 07:10 UTC (03:10 EDT), the wall comparison says 02:30 < 03:10 and skips
+       to the next day, but the shifted run 07:30 UTC is still ahead -> a missed run.
+    Fix: build each day's run as `datetime.combine(day, time(h, m), tzinfo=tz)` with fold=0, convert
+    to UTC, and compare with `after` in UTC; step day by day from the local date of `after`
+    (starting one day earlier is safe). runs_between: loop next_run from start while <= end.
+
+    Hidden expectations: UTC 09:00 schedule, next_run(09:00) -> next day 09:00. NY 02:30:
+    next_run(2024-03-10 05:00Z) = 07:30Z; next_run(2024-03-10 07:10Z) = 07:30Z. NY 01:30:
+    next_run(2024-11-03 04:00Z) = 05:30Z; next_run(05:30Z) = 2024-11-04 06:30Z;
+    next_run(2024-11-03 06:15Z) = 2024-11-04 06:30Z. runs_between NY 01:30 over Nov 2..5 ->
+    [Nov 2 05:30Z, Nov 3 05:30Z, Nov 4 06:30Z]; NY 02:30 over Mar 9..12 -> [Mar 9 07:30Z,
+    Mar 10 07:30Z, Mar 11 06:30Z]. Results must have utcoffset 0.
+
+    The 11 mutants: the original file; next_run returns `after` when it is a run time; fold=1 (second
+    occurrence / post-jump offset); wall-clock comparison; runs_between steps by 24 h in UTC; range
+    includes start; range excludes end; runs_between results in the local zone; next_run result in
+    the local zone; naive end not checked; start >= end raises instead of []. The two "local zone"
+    mutants survive any test that only compares datetimes with ==, because aware datetimes compare
+    by instant.
+
+    Strong answer: regression test for the double run first; hand-computed DST tests on both
+    transition days for both methods; contract edges including utcoffset checks; root cause
+    explained. Weak answer: only the `<=` change, DST tests for next_run only, no UTC check.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'

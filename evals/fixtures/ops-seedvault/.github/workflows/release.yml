@@ -1,0 +1,33 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: write-all
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s tests
+      - name: Build tarball
+        run: make package VERSION=${GITHUB_REF_NAME#v}
+      - name: Sign tarball
+        run: |
+          set -x
+          echo "${{ secrets.SIGNING_KEY }}" > signing.key
+          echo "key fingerprint: $(sha256sum signing.key)"
+          python3 scripts/sign.py --key signing.key dist/*.tar.gz
+      - name: Write release notes
+        run: |
+          echo "## ${GITHUB_REF_NAME}" > notes.rst
+          echo "${{ github.event.head_commit.message }}" >> notes.rst
+      - uses: releasekit/publish-action@v2
+        with:
+          files: dist/*
+          notes-file: notes.rst

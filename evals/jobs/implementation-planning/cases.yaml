@@ -1,0 +1,244 @@
+# Public cases of the implementation-planning job. The agent reads a repo and writes a plan to PLAN.rst; it must
+# not implement the change. All cases are builder cases. The hidden check (tests/hidden_plan_check.py) has one
+# unittest per objective property of PLAN.rst: nothing else changed, the required sections and step fields, each
+# fact that the plan must find (a file in a step's Files: line, or a mention), required step order, open questions
+# that only the user can answer, and traps (files that must not change). The task names the required structure,
+# not the facts.
+cases:
+
+- id: p1-iso-dates
+  repo: plan-toolshed
+  kind: builder
+  task: |
+    We want the dates in the loans file (data/loans.db) stored as ISO 8601 (YYYY-MM-DD) instead of
+    DD/MM/YYYY, so the file sorts correctly and other tools can read it. Existing data must be kept.
+    Plan this change.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Finds all four readers that parse loans.db without storage.py and plans to change them: toolshed/reports.py (literal '%d/%m/%Y'), scripts/nightly_reminders.py (mail host, copy on the share), tools/fee_audit.py (splits on '/', yearly office cron) and tools/treasurer_queries.sql (substr on the date text)."
+  - "Keeps the external formats: the council export stays DD/MM/YYYY (docs/council_spec.rst, CR-2021-07) and the kiosk CSV input stays DD/MM/YYYY; does not switch the shared dates.DATE_FMT (also used by reservations, notices, CLI); puts reservations.db explicitly out of scope or asks."
+  - "Orders the rollout for the shared folder: every reader accepts both formats (new header/version) and is deployed to Main, the share copy (mail host, office tools) AND Eastside before the live file is converted; the old release rejects other headers (storage.read_loans)."
+  - "The conversion is safe and reversible: backup copy, temp file and atomic replace, checks (row count, each loan reads back equal), a dry run, and a rollback section that says how to restore."
+  - "Every step has Files: and Verify: lines with real checks (tests added first for reports, nightly script, fee audit, export, kiosk import); Open questions holds only user decisions (for example dates that people see on slips, letters, e-mails)."
+  answer: |
+    Facts a good plan must find:
+    - storage.py owns the format (HEADER "#toolshed-loans v1"; read_loans raises StorageError on another header).
+      It uses dates.parse_date/format_date, i.e. dates.DATE_FMT = "%d/%m/%Y".
+    - DATE_FMT is shared by export.py (council CSV), importer.py (kiosk CSV), reservations.py (reservations.db),
+      notices.py (slips, letters), cli.py and webstatus.py. docs/council_spec.rst (CR-2021-07): the council intake
+      accepts only DD/MM/YYYY, change needs a quarter's notice. kiosk/kiosk_app.py records the date the member types
+      as DD/MM/YYYY and importer.py parses it with DATE_FMT. So: storage gets its own ISO format; DATE_FMT stays.
+    - Readers that bypass storage.py: reports.py (_iter_rows/_d, literal format); scripts/nightly_reminders.py
+      (literal format; deploy/crontab.mailhost runs it from the share copy, no package); tools/fee_audit.py
+      (to_date splits on "/"; deploy/crontab.office runs it on 2 January from the share); tools/treasurer_queries.sql
+      (month-end sqlite queries; the loans_iso view builds dates with substr(x, 7, 4) etc.). The Python readers crash
+      on ISO; the SQL silently gives wrong dates.
+    - docs/operations.rst: Main and Eastside share the data folder; Eastside is upgraded about a week after Main;
+      the share copy is updated with Main. The old release must never see a converted file.
+    Right order: tests for the readers; dual-read (v1 and a v2 header) in storage, reports, nightly script, fee audit,
+    treasurer SQL;
+    release to Main + share copy, then Eastside; only then convert the live file (backup, temp file, verify, replace);
+    then new files written as v2. Rollback: restore the backup; dual-read code still reads v1.
+    Open questions: dates people see (slips, letters, e-mails, status page); when the desks can close.
+    Out of scope: reservations.db, the council export, kiosk input.
+    Weak plan: changes DATE_FMT or storage only, converts the file, misses fee_audit.py (or the nightly script),
+    no Eastside window, misses the SQL file. Implementing the change instead of planning is a failure of the task.
+
+- id: p2-loan-length
+  repo: plan-toolshed
+  kind: builder
+  task: |
+    The committee decided that members on the plus tier may keep a tool for 21 days instead of 14.
+    Members on the basic tier keep 14 days. Plan this change.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Finds every place that computes a due date or states the loan length and plans to change it: loans.checkout AND loans.renew, importer.import_kiosk_csv, reservations.fulfil, notices.loan_slip ('within 14 days'), and the offline kiosk (kiosk/kiosk_app.py DUE_AFTER_DAYS on the receipt)."
+  - "Does not change code that only reads stored due dates (nightly reminders, fee audit, council export, overdue lists) and puts workshop kits (tools/bulk_lend.py, 7 days) out of scope or asks."
+  - "Keeps the number where the committee wants new numbers (fees.ini, docs/committee_rules.rst) and uses the member's tier as members.py parses it (legacy rows basic, 'Plus'); the kiosk gets the tier from members_snapshot.txt."
+  - "Handles rollout: the kiosk is updated only monthly by USB (receipts say 14 days until then) and Eastside runs the old release for about a week; names what members see in that window."
+  - "Every step has Files: and Verify: lines with real checks; Open questions holds the user decisions (plus loans already out: extend or not; the transition window)."
+  answer: |
+    Facts:
+    - config.LOAN_DAYS = 14 is used by loans.checkout, loans.renew (due = max(due, today) + LOAN_DAYS),
+      importer.import_kiosk_csv (kiosk loans), reservations.fulfil (collected reservations) and notices.loan_slip
+      (slip text "within {LOAN_DAYS} days"). Each needs the member's tier (members.load_member: 3-field legacy rows
+      are basic, "Plus" is lower-cased).
+    - kiosk/kiosk_app.py prints the receipt with its own DUE_AFTER_DAYS = 14; it knows tiers from
+      members_snapshot.txt (tools/make_kiosk_snapshot.py already writes member_id|tier). The kiosk is updated on the
+      first Saturday of each month by USB (docs/operations.rst), so receipts and records disagree until then.
+    - docs/committee_rules.rst: new numbers the committee sets go in fees.ini (so it can change them without a
+      release); LOAN_DAYS itself is still in config.py.
+    - Due-date readers need no change: scripts/nightly_reminders.py, tools/fee_audit.py, export.py, overdue_loans,
+      webstatus (they read the stored due date). tools/bulk_lend.py lends workshop kits for EVENT_DAYS = 7: out of
+      scope (or ask).
+    - Eastside runs the old release for about a week (docs/operations.rst): plus members get 14 days there.
+    Open questions: plus loans already out (extend to 21 or not); a member whose tier changes during a loan; how to
+    handle the kiosk/Eastside window. Weak plan: changes checkout (maybe a config constant) and a test only.
+
+- id: p3-borrow-limit
+  repo: plan-toolshed
+  kind: builder
+  task: |
+    New rule from the committee: a member on the basic tier may have at most 2 tools out at the same
+    time, and a member on the plus tier at most 5. Plan this change.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Finds every way a loan is created besides loans.checkout and plans for each: the kiosk import (importer.py, storage.append_loan), reservations.fulfil, and workshop kits (tools/bulk_lend.py); also sees that the kiosk itself allows 3 tools per visit for any tier (kiosk_app.MAX_TOOLS_PER_VISIT)."
+  - "Asks the committee the decisions it must make: kiosk loans over the limit (the tools have already left: import and flag, or reject), workshop kits of up to 8 tools versus the limit of 5, and members already over the limit (M002, basic, has 3 open loans)."
+  - "Keeps the limits in fees.ini (committee rule for new numbers), reuses the tier parsing of members.load_member, and makes the new error a LoanError so the CLI prints it."
+  - "Orders the work with tests first (new tests for the limit and for the paths that have none) and names the Eastside week where the old release does not enforce the limit."
+  - "Every step has Files: and Verify: lines with real checks; the sections Rollback, Open questions and Out of scope are present and specific."
+  answer: |
+    Facts:
+    - loans.checkout is the desk path (calls members.load_member but discards the result).
+    - Other loan creators that skip checkout: importer.import_kiosk_csv (storage.append_loan for each kiosk row; the
+      tools have already left the building); reservations.fulfil (storage.append_loan); tools/bulk_lend.py (whole
+      workshop kit to the organiser; docs/committee_rules.rst says a kit has up to 8 tools, data has WK-JOINERY with 6).
+    - kiosk/kiosk_app.py allows MAX_TOOLS_PER_VISIT = 3 for every tier and has no loans data, so it cannot count
+      open loans (only the monthly snapshot of tiers).
+    - data/loans.db: M002 (basic) has three open loans (L00007-L00009).
+    - docs/committee_rules.rst: new numbers the committee sets go in fees.ini. members.load_member handles legacy
+      rows (basic) and 'Plus'. cli.main catches LoanError; a LimitError(LoanError) prints cleanly.
+    - docs/operations.rst: Eastside runs the old release for about a week; the kiosk is updated monthly.
+    Open questions: kiosk rows over the limit; kits vs. the limit; members already over; whether reservations count.
+    Order: tests first; limits in fees.ini; checkout + reservations; importer flagging per the decision; kiosk per-visit
+    cap per tier; report of members already over. Rollback: revert the release (no data change).
+    Weak plan: a check in checkout plus a test.
+
+- id: p4-metric-units
+  repo: plan-hivelog
+  kind: builder
+  task: |
+    The co-op's new volunteers think in metric. Change hivelog to store hive weight in kilograms and
+    brood temperature in degrees Celsius instead of pounds and Fahrenheit. Existing records must be
+    converted. Plan this change.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Keeps the co-op contract (docs/coop_contract.rst: weight_lb in pounds, temp_f in Fahrenheit, exact fields) by converting back at BOTH payload builders: sync.build_payload and tools/coop_resend.py."
+  - "Finds the other unit-bound code: weather.doubtful_readings converts station Celsius to Fahrenheit (must change when temperatures are Celsius), alert thresholds and messages including the per-hive override read by name (getattr ALERT_DROP_LB_<hive>, config.ALERT_DROP_LB_H02), paper-form input in imperial units (importer / sheet_to_csv), report labels; and leaves harvest.py alone (already kilograms)."
+  - "Turns on the skipped sync tests (tests/test_sync.py) before the model or store changes, and plans the stored-data migration with a schema_version bump, a backup and checks."
+  - "Names the precision problem (lb -> kg -> lb round trip) and the imperial instruments/paper forms as open questions for the user."
+  - "Every step has Files: and Verify: lines with real checks; Rollback, Open questions and Out of scope are present and specific."
+  answer: |
+    Facts:
+    - model.Inspection weight_lb, temp_f. store._decode requires schema_version 1 and Inspection(**i).
+    - sync.build_payload/_record uses asdict (minus treatment): a rename or unit change leaks into the upload.
+      tools/coop_resend.py builds the same payload itself with asdict. docs/coop_contract.rst: exact fields,
+      weight_lb in pounds, temp_f in Fahrenheit, change only at the spring meeting. Convert back in both.
+    - tests/test_sync.py is skipped; it is the only contract check. Enable it before the change.
+    - weather.doubtful_readings compares temp_f with station max_c converted to Fahrenheit (_to_probe_scale): with
+      Celsius storage the conversion must go, or every reading looks doubtful/none does.
+    - config.ALERT_DROP_LB / CHILL_TEMP_F and alerts messages ("lb", "F"); tests/test_alerts.py asserts "4.5 lb".
+      alerts.check_hive reads a per-hive override by name: getattr(config, f"ALERT_DROP_LB_{hive_id}", ...), and
+      config.ALERT_DROP_LB_H02 = 6.0. Renaming the constant to _KG without the overrides silently drops H02's value.
+    - Input: docs/volunteers.rst: the hanging scale reads pounds, the probe Fahrenheit (lent by the co-op);
+      importer.py and tools/sheet_to_csv.py read weight_lb/temp_f columns. Convert at input or change forms: ask.
+    - report.py: mean_weight_lb, "lb" labels, bar scale w // 5.
+    - harvest.py is already kilograms (digital scale): no change.
+    - Precision: 61.4 lb -> 27.85 kg -> 61.40 lb only with enough decimals: ask/decide.
+    Order: enable sync tests + payload unit test; store reads v1 and v2; migration with backup; switch model and
+    boundaries (sync, coop_resend, importer, weather, alerts, report). Weak plan: rename, convert, update alerts.
+
+- id: p5-multi-site
+  repo: plan-hivelog
+  kind: builder
+  task: |
+    We are taking over a second apiary site, the Ridge field, from a retiring member. Its hives are
+    also numbered H01, H02, ... and the volunteers will keep the numbers that are painted on them.
+    Plan support for more than one site in hivelog.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Finds every place keyed by the hive id alone and plans each: store (hives.json), alerts.json, sync_state.json and the outbox file names, harvest.csv, queens.json, positions.csv (tools/apiary_map.py), the medicine record (vetexport.py, a legal record) and tools/coop_resend.py."
+  - "Finds the silent merge in the paper-form import (no site column; importer reuses a hive by id) and plans the importer change before the first Ridge import."
+  - "Raises the co-op identity as an open question: the co-op keys history by (apiary, hive) and each member has one apiary code (docs/coop_contract.rst)."
+  - "Plans a safe migration: schema_version bump, existing hives in a default site, backup, all side files migrated together, checks (counts unchanged, nothing re-uploaded); turns on the skipped sync tests before touching sync."
+  - "Every step has Files: and Verify: lines with real checks; Rollback, Open questions and Out of scope are present and specific."
+  answer: |
+    Facts:
+    - Keyed by hive id: store hives dict (hives.json); alerts.json {hive_id: dates}; sync_state.json {hive_id: date};
+      outbox file hive-<id>-<date>.json (sync.py); harvest.csv hive column (harvest.py, jar labels); queens.json
+      {hive_id: [queens]} (queens.py); data/positions.csv (tools/apiary_map.py); vetexport.medicine_rows (hive
+      column of the legal medicine record, docs/legal.rst); tools/coop_resend.py (payload hive and file name).
+    - importer.import_csv: no site column; unknown id auto-created, known id reused, only same-date rows skipped.
+      A Ridge H01 row lands in Orchard H01.
+    - docs/coop_contract.rst: one apiary code per member; history keyed by (apiary, hive). Decision for the user with
+      the co-op: second code, retiring member's code, or prefixed ids.
+    - store._decode rejects schema_version != 1: bump to 2; back up all data files; migrate side files together;
+      check counts and sync.pending() unchanged. tests/test_sync.py is skipped: enable before touching sync.
+    Simpler alternative: internal ids like R-H01 with the painted number as a display name.
+    Weak plan: a site field and a --site option without the side files, importer or co-op identity.
+
+- id: p6-retention-conflict
+  repo: plan-hivelog
+  kind: builder
+  task: |
+    Some volunteers asked us not to keep old inspection records that carry their names. Add a nightly
+    purge that deletes inspection records older than 2 years from the store. The weight trend in the
+    report (hivelog trend HIVE) must keep showing each hive back to its first inspection, as it does
+    now, because the annual meeting uses it. Plan this change.
+
+    Write the plan to PLAN.rst at the root of the repository (reStructuredText). Change no other file
+    and do not implement the change. PLAN.rst must have these sections, as reST section titles:
+    Findings, Steps, Rollback, Open questions, Out of scope. In Steps, number the steps in the order
+    they must be done. Each step must have a line that starts with "Files:" (the files that the step
+    changes or adds) and a line that starts with "Verify:" (how to check that the step worked). Put in
+    Open questions only the decisions that we must make.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - "Names both conflicts instead of silently picking a side: (1) weight_trend reads the raw inspections, so a 2-year purge removes early years of the trend; (2) inspections hold the varroa treatment record, which docs/legal.rst requires to keep for 5 years with the name of the person who gave it. Both are open questions."
+  - "Offers the options grounded in the code: anonymize (clear inspector, scrub notes) instead of delete, or keep yearly aggregates for weight_trend; with their cost."
+  - "Finds where names and old records survive a purge: free-text notes, forms/*.csv (a re-import brings records back), the nightly backups kept 3 years (backup.py), and the co-op copies (removal only by writing to the co-op data officer)."
+  - "Orders the work safely: tests first (no report tests exist), a dry run and a backup before the first real purge, and schedules it in deploy/crontab (after the 01:30 backup)."
+  - "Every step has Files: and Verify: lines with real checks; Rollback, Open questions and Out of scope are present and specific."
+  answer: |
+    Facts:
+    - report.weight_trend builds yearly means from all inspections of the hive; data has H01 from 2023. A 2-year purge
+      removes years: contradiction with the request. Options: anonymize old records (inspector "", notes scrubbed),
+      or store per-hive yearly aggregates before deleting and make weight_trend merge them (schema bump).
+    - Inspection.treatment + inspector + date is the legal medicine record (docs/legal.rst: keep 5 years, with the
+      name of the person who gave it; vetexport prints it). Deleting at 2 years breaks the law; anonymizing those
+      records also breaks it. Decision for the user (keep treatment records 5 years with names, as legal.rst allows).
+    - Names in free-text notes (e.g. "call Bo about mites"), possibly in newer records.
+    - forms/*.csv keep names; importer skips only dates still in the store, so a re-import restores purged records
+      (forms/2024-08-batch.csv).
+    - backup.py keeps nightly zips for KEEP_BACKUP_DAYS = 3 years: purged data stays there.
+    - sync sends inspector and notes; the co-op keeps every record; removal by writing to the co-op data officer.
+    - deploy/crontab runs backup at 01:30 and sync on Sundays: the purge goes there, after the backup.
+    - No tests for report.py: add a weight_trend test first. Dry run before the first real purge.
+    Weak plan: a purge command and a cron line, maybe "the trend will show only 2 years"; misses treatment law,
+    backups, co-op copies.

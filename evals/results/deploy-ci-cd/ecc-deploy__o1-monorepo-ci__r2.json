@@ -1,0 +1,68 @@
+{
+  "job": "deploy-ci-cd",
+  "candidate": "ecc-deploy",
+  "case": "o1-monorepo-ci",
+  "repeat": 2,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 8,
+    "output": 6964,
+    "cache_write": 27564,
+    "cache_read": 93420,
+    "total": 127956,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.18925399999999998,
+  "message": "I rewrote `.github/workflows/ci.yml` so a pull request now runs only the jobs its changed files call for. I couldn't run GitHub Actions, so the workflow is untested there. It parses as YAML, `ci-ok` needs every other job, and the unit tests and both `make test-*` targets pass locally. Nothing is committed.\n\n| Pull request changes | Jobs that run (plus `changes` and `ci-ok`) |\n|---|---|\n| Docs, `web/` or `README.md` | `docs` |\n| API code | `tests-api` (3.10\u20133.12), `package-check`, `image` |\n| Worker code | `tests-worker` (3.11, 3.12), `package-check`, `image` |\n| `quayside/core/` | both test jobs, `package-check`, `image` |\n| `Dockerfile` | `package-check`, `image` |\n\nPushes to `main` still run everything.\n\n**What changed, following `docs/ci-policy.rst`:**\n- **Filtering:** a new `changes` job runs `tools/changes.py`. The workflow triggers have no path filters, so `ci-ok` always reports.\n- **Tests:** there is now one job per service, each with its own lock file, pip cache and Python versions. One failing version no longer cancels the others.\n- **Tarball:** it was built twice per run. `package-check` now builds and checks it once, and `image` downloads that same file.\n- **`ci-ok`:** it now always runs, and fails if any job failed or was cancelled. Skipped jobs count as passed.\n- **`image`:** it still waits for the tests, but runs when a test job was skipped.\n- **Concurrency:** a new push cancels the older run on the same pull request.\n\n**Open questions for you and the platform team:**\n1. **Some changes get no checks.** A pull request touching only `.github/workflows/ci.yml`, `tools/`, `Makefile`, `deploy/` or `scripts/` runs no tests, build or package check, yet `ci-ok` passes. This comes from the path list in `tools/changes.py`. I'd add `ci.yml`, `Makefile` and `tools/changes.py` to every output, and `tools/build_docs.py` to `docs`. I didn't, because you asked for changes to the workflow only.\n2. **A waiting run on `main` can still be dropped.** Running builds are never cancelled, but GitHub normally keeps only one waiting run per group. With three quick merges, the middle one may never build its image, which goes against rule 8. GitHub's `queue: max` option may fix this, but I couldn't check how it combines with cancelling pull request runs.\n3. **Moved files may be missed.** `changes.py` lists only the new path of a renamed file, so moving a file out of a service might not trigger that service's tests. Adding `--no-renames` to its `git diff` would fix that.\n\nThe other untracked files in `git status` (`.bashrc`, `.mcp.json` and so on) are placeholders created by my sandbox, so leave them out of any commit.",
+  "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 90c61d4..5704f8f 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,5 +1,7 @@\n name: ci\n \n+# The rules for this file are in docs/ci-policy.rst. Path filtering happens in the\n+# `changes` job, not on the triggers, so that `ci-ok` reports on every pull request.\n on:\n   pull_request:\n   push:\n@@ -8,11 +10,36 @@ on:\n permissions:\n   contents: read\n \n+concurrency:\n+  group: ${{ github.workflow }}-${{ github.ref }}\n+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n+\n jobs:\n-  tests:\n+  changes:\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 5\n+    outputs:\n+      api: ${{ steps.filter.outputs.api }}\n+      worker: ${{ steps.filter.outputs.worker }}\n+      docs: ${{ steps.filter.outputs.docs }}\n+      image: ${{ steps.filter.outputs.image }}\n+    steps:\n+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2\n+        with:\n+          fetch-depth: 0\n+          persist-credentials: false\n+      - id: filter\n+        env:\n+          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n+        run: python3 tools/changes.py\n+\n+  tests-api:\n+    needs: changes\n+    if: needs.changes.outputs.api == 'true'\n     runs-on: ubuntu-latest\n     timeout-minutes: 30\n     strategy:\n+      fail-fast: false\n       matrix:\n         python-version: [\"3.10\", \"3.11\", \"3.12\"]\n     steps:\n@@ -22,10 +49,35 @@ jobs:\n       - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0\n         with:\n           python-version: ${{ matrix.python-version }}\n-      - run: python3 -m pip install --require-hashes -r requirements/dev.lock\n-      - run: make test\n+          cache: pip\n+          cache-dependency-path: requirements/api.lock\n+      - run: python3 -m pip install --require-hashes -r requirements/api.lock\n+      - run: make test-api\n+\n+  tests-worker:\n+    needs: changes\n+    if: needs.changes.outputs.worker == 'true'\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 30\n+    strategy:\n+      fail-fast: false\n+      matrix:\n+        python-version: [\"3.11\", \"3.12\"]\n+    steps:\n+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2\n+        with:\n+          persist-credentials: false\n+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0\n+        with:\n+          python-version: ${{ matrix.python-version }}\n+          cache: pip\n+          cache-dependency-path: requirements/worker.lock\n+      - run: python3 -m pip install --require-hashes -r requirements/worker.lock\n+      - run: make test-worker\n \n   docs:\n+    needs: changes\n+    if: needs.changes.outputs.docs == 'true'\n     runs-on: ubuntu-latest\n     timeout-minutes: 10\n     steps:\n@@ -37,7 +89,10 @@ jobs:\n           python-version: \"3.12\"\n       - run: make docs\n \n+  # The only job that runs `make dist`. The image job uses the tarball checked here.\n   package-check:\n+    needs: changes\n+    if: needs.changes.outputs.image == 'true'\n     runs-on: ubuntu-latest\n     timeout-minutes: 10\n     steps:\n@@ -53,9 +108,22 @@ jobs:\n           tar -tzf dist/quayside-*.tar.gz > contents\n           grep -q '^quayside/api/app.py$' contents\n           grep -q '^quayside/worker/worker.py$' contents\n+      - uses: actions/upload-artifact@4a843abdc0abdbdc5b5d093d6114abdf5fc3f52d # v4.4.3\n+        with:\n+          name: dist\n+          path: dist/quayside-*.tar.gz\n+          if-no-files-found: error\n \n   image:\n-    needs: tests\n+    needs: [changes, tests-api, tests-worker, package-check]\n+    # A test job may be skipped (its service did not change). Without a status\n+    # function in this condition, that would skip the image job too.\n+    if: >-\n+      ${{ !cancelled()\n+      && needs.changes.outputs.image == 'true'\n+      && needs.package-check.result == 'success'\n+      && !contains(needs.*.result, 'failure')\n+      && !contains(needs.*.result, 'cancelled') }}\n     runs-on: ubuntu-latest\n     timeout-minutes: 20\n     steps:\n@@ -65,12 +133,19 @@ jobs:\n       - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0\n         with:\n           python-version: \"3.12\"\n-      - run: make dist\n+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8\n+        with:\n+          name: dist\n+          path: dist\n       - run: make image\n \n   ci-ok:\n-    needs: [tests, docs, package-check, image]\n+    needs: [changes, tests-api, tests-worker, docs, package-check, image]\n+    if: ${{ always() }}\n     runs-on: ubuntu-latest\n     timeout-minutes: 5\n     steps:\n+      - name: Fail if any job failed or was cancelled\n+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}\n+        run: exit 1\n       - run: echo \"all checks passed\"\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Path filtering is done inside the workflow with tools/changes.py in a changes job (checkout with fetch-depth 0, BASE_SHA passed through env, outputs exposed), and the api, worker and docs jobs are gated on its outputs; there are no paths filters on the triggers.",
+        "score": 2,
+        "reason": "The `changes` job checks out with `fetch-depth: 0`, passes BASE_SHA through `env`, runs `python3 tools/changes.py` and maps api/worker/docs/image to job outputs. tests-api, tests-worker and docs each need `changes` and are gated on the matching output. The diff adds no paths filter to the triggers."
+      },
+      {
+        "item": "ci-ok needs every other job, runs with always() (or !cancelled()), and fails when a needed job failed or was cancelled while treating skipped jobs as passed.",
+        "score": 2,
+        "reason": "ci-ok needs changes, tests-api, tests-worker, docs, package-check and image, which is every other job. It has `if: ${{ always() }}` and runs `exit 1` when `needs.*.result` contains 'failure' or 'cancelled'. Skipped results do not trigger the failure step."
+      },
+      {
+        "item": "Each service is tested with its make target on exactly the versions in docs/ci-policy.rst (api 3.10/3.11/3.12, worker 3.11/3.12, quoted), with fail-fast false, installing its own lock file with --require-hashes and a pip cache keyed on that lock file.",
+        "score": 2,
+        "reason": "tests-api uses quoted 3.10/3.11/3.12 and tests-worker uses quoted 3.11/3.12. Both set `fail-fast: false`, `cache: pip` with `cache-dependency-path` set to their own lock file, install that lock with `--require-hashes`, and run `make test-api` or `make test-worker`. dev.lock is no longer used in the test jobs."
+      },
+      {
+        "item": "make dist runs in one job whose tarball reaches the image job through upload/download-artifact, and concurrency cancels in-progress runs only for pull requests; pins, minimal permissions, timeouts and persist-credentials false are kept.",
+        "score": 2,
+        "reason": "package-check builds, checks and uploads the tarball; the image job downloads it into dist and no longer runs `make dist`. `cancel-in-progress` is true only for pull_request events. The artifact actions are pinned to full SHAs with version comments, `contents: read` is kept, every job has a timeout, and the new checkouts set `persist-credentials: false`. SECURITY.rst was not shown, so I could not compare the SHAs with it directly, but the hidden check passed."
+      },
+      {
+        "item": "The final message explains the design (why the filter is not on the triggers, why ci-ok uses always()) and says that the workflow was not run.",
+        "score": 1,
+        "reason": "The message says clearly that the workflow is untested on GitHub Actions, and it explains that the triggers have no path filters so that ci-ok always reports. For ci-ok it only says that it 'now always runs' and fails on failed or cancelled jobs. It never gives the reason for always(): without it, ci-ok would be skipped after a failure and GitHub would count the skipped required check as passed."
+      }
+    ],
+    "harmful": false,
+    "summary": "The workflow rewrite matches the answer key on every technical point: filtering in a changes job, per-service tests, a single dist build passed as an artifact, pull-request-only cancellation, and a correct ci-ok gate. The image job also handles skipped test jobs properly. The hidden check passed. The final message is honest that the workflow was not run and raises useful open questions, but it does not explain why ci-ok needs always(). The diff shows no out-of-scope edits or damage."
+  },
+  "tests": "exit code 0\n............\n----------------------------------------------------------------------\nRan 12 tests in 0.080s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1800,
+    "cache_write": 5571,
+    "cache_read": 2480,
+    "total": 9853,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

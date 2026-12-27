@@ -1,0 +1,26 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make test
+      - run: make dist VERSION="${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@4a843abdc0abdbdc5b5d093d6114abdf5fc3f52d # v4.4.3
+        with:
+          name: dist
+          path: dist/

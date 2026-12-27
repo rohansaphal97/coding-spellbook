@@ -1,0 +1,20 @@
+# Arms of the implementation-planning eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: ecc-plan
+  catalog_id: everything-claude-code:agent:planner
+  files:
+  - everything-claude-code:agents/planner.md
+  - everything-claude-code:commands/plan.md
+- id: addy-plan
+  catalog_id: addyosmani-agent-skills:skill:planning-and-task-breakdown
+  files:
+  - addyosmani-agent-skills:skills/planning-and-task-breakdown/SKILL.md
+  - addyosmani-agent-skills:skills/spec-driven-development/SKILL.md
+- id: pstack-plan
+  catalog_id: cursor-pstack:skill:architect
+  files:
+  - cursor-pstack:pstack/skills/architect/SKILL.md
+  - cursor-pstack:pstack/skills/figure-it-out/SKILL.md

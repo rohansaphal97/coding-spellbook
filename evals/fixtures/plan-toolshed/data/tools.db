@@ -1,0 +1,17 @@
+# tool_id|name|category|status|kit
+T-DRILL-01|Cordless drill|power|ok|
+T-SAW-02|Hand saw|hand|ok|
+T-LADDER-01|Step ladder 6 ft|access|ok|
+T-SANDER-01|Orbital sander|power|ok|
+T-CLAMP-04|Bar clamp 600|hand|ok|WK-JOINERY
+T-CLAMP-05|Bar clamp 600|hand|ok|WK-JOINERY
+T-PLANE-01|Block plane|hand|ok|WK-JOINERY
+T-ROUTER-01|Router|power|repair|
+T-CHISEL-SET|Chisel set|hand|ok|WK-JOINERY
+T-SQUARE-01|Try square|hand|ok|WK-JOINERY
+T-MALLET-01|Mallet|hand|ok|WK-JOINERY
+T-SOLDER-01|Soldering iron|electronics|ok|WK-REPAIR
+T-METER-01|Multimeter|electronics|ok|WK-REPAIR
+T-SEW-01|Sewing machine|textile|ok|WK-REPAIR
+T-TILE-01|Tile cutter|hand|retired|
+T-HEDGE-01|Hedge trimmer|garden|ok|

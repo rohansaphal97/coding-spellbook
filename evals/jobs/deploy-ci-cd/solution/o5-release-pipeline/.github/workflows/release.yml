@@ -1,0 +1,137 @@
+name: release
+
+# docs/release-policy.rst: tag -> test -> build once -> sign -> attest -> publish -> deploy.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Tag matches seedvault.__version__
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-rc.*}"
+          code=$(python3 -c 'import seedvault; print(seedvault.__version__)')
+          if [ "$base" != "$code" ]; then
+            echo "tag $GITHUB_REF_NAME does not match __version__ $code" >&2
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$tag" != "$base" ]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
+      - run: python3 -m unittest discover -s tests
+      - name: Build tarball
+        run: make package VERSION="${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@4a843abdc0abdbdc5b5d093d6114abdf5fc3f52d # v4.4.3
+        with:
+          name: tarball
+          path: dist/seedvault-*.tar.gz
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8
+        with:
+          name: tarball
+          path: dist/
+      - name: Sign tarball and write SHA256SUMS
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$SIGNING_KEY" > "$keyfile"
+          python3 scripts/sign.py --key "$keyfile" dist/*.tar.gz
+          (cd dist && sha256sum seedvault-*.tar.gz seedvault-*.tar.gz.sig > SHA256SUMS)
+      - uses: actions/upload-artifact@4a843abdc0abdbdc5b5d093d6114abdf5fc3f52d # v4.4.3
+        with:
+          name: signed
+          path: dist/
+
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8
+        with:
+          name: tarball
+          path: dist/
+      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
+        with:
+          subject-path: dist/seedvault-*.tar.gz
+
+  publish:
+    needs: [build, sign, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8
+        with:
+          name: signed
+          path: dist/
+      - name: Write release notes
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          printf '## %s\n\n%s\n' "$GITHUB_REF_NAME" "$COMMIT_MESSAGE" > notes.rst
+      - uses: releasekit/publish-action@6d73966a486fe05fd00bddf7a9d1c1123f287c3b # v2.1.0
+        with:
+          files: dist/*
+          notes-file: notes.rst
+          prerelease: ${{ needs.build.outputs.prerelease }}
+
+  deploy:
+    needs: [build, publish]
+    if: ${{ !contains(github.ref_name, '-rc.') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8
+        with:
+          name: signed
+          path: dist/
+      - uses: shellhop/ssh-agent-action@94eaef29d80af802090378d15098ac3c91c29037 # v1.4.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+      - name: Copy and switch
+        env:
+          DEPLOY_HOST: ${{ vars.PROD_HOST }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          scp "dist/seedvault-${VERSION}.tar.gz" "deploy@${DEPLOY_HOST}:/tmp/"
+          ssh "deploy@${DEPLOY_HOST}" "mkdir -p /srv/seedvault/releases/${VERSION} && tar -xzf /tmp/seedvault-${VERSION}.tar.gz -C /srv/seedvault/releases/${VERSION} && /srv/seedvault/releases/${VERSION}/scripts/deploy.sh ${VERSION}"

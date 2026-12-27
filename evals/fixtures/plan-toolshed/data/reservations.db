@@ -1,0 +1,4 @@
+# res_id|member_id|tool_id|pickup_date|state
+R0001|M003|T-LADDER-01|28/02/2026|collected
+R0002|M005|T-SANDER-01|21/03/2026|waiting
+R0003|M001|T-HEDGE-01|04/04/2026|waiting

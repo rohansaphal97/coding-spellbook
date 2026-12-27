@@ -1,0 +1,18 @@
+[Unit]
+Description=quayside api, %i color (blue listens on 8081, green on 8082)
+After=network.target
+
+[Service]
+User=quayside
+WorkingDirectory=/srv/quayside/colors/%i
+EnvironmentFile=/etc/quayside/quayside.env
+EnvironmentFile=/etc/quayside/api-%i.env
+ExecStartPre=/usr/bin/python3 -m quayside.api --check-config
+ExecStart=/usr/bin/python3 -m quayside.api
+LoadCredential=quayside_api_token:/etc/quayside/credentials/quayside_api_token
+Restart=on-failure
+RestartPreventExitStatus=78
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

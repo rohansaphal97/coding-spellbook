@@ -1,0 +1,4 @@
+hive,date,inspector,weight_lb,temp_f,queen,brood_frames,notes,treatment
+H01,2026-06-06,Ada Example,58.3,93.6,Y,7,,
+H02,2026-06-06,Di Testcase,61.0,93.0,Y,6,queen marked blue,
+H03,2026-06-06,Ed Demo,35.5,92.2,Y,3,new nuc from H01 split,oxalic acid 5 ml

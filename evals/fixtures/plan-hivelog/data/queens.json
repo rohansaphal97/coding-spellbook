@@ -1,0 +1,5 @@
+{
+ "H01": [{"marked": "2023-06-10", "colour": "red", "source": "bought"},
+         {"marked": "2025-06-14", "colour": "blue", "source": "own swarm cell"}],
+ "H02": [{"marked": "2024-06-01", "colour": "green", "source": "nuc"}]
+}

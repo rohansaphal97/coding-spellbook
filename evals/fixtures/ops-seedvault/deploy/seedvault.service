@@ -1,0 +1,12 @@
+[Unit]
+Description=seedvault catalog service
+After=network.target
+
+[Service]
+User=seedvault
+EnvironmentFile=/srv/seedvault/shared/seedvault.env
+ExecStart=/srv/seedvault/current/bin/seedvault-server
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

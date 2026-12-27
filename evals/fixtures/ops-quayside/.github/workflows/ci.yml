@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python3 -m pip install --require-hashes -r requirements/dev.lock
+      - run: make test
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make docs
+
+  package-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make dist
+      - name: The tarball holds both services
+        run: |
+          tar -tzf dist/quayside-*.tar.gz > contents
+          grep -q '^quayside/api/app.py$' contents
+          grep -q '^quayside/worker/worker.py$' contents
+
+  image:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make dist
+      - run: make image
+
+  ci-ok:
+    needs: [tests, docs, package-check, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "all checks passed"

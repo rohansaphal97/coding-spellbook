@@ -1,0 +1,5 @@
+# Office PC (treasurer). The share is mounted at /mnt/share.
+# m  h  dom mon dow  command
+0    1  *   *   *    rsync -a --delete /mnt/share/ /mnt/backup/share-$(date +\%d)/
+30   6  *   *   *    cd /mnt/share/toolshed && TOOLSHED_DATA=/mnt/share/toolshed/data python3 -c 'from toolshed import reservations; reservations.lapse_old()'
+15   7  2   1   *    python3 /mnt/share/toolshed/tools/fee_audit.py /mnt/share/toolshed/data/loans.db /mnt/share/toolshed/data/members.db /mnt/share/toolshed/data/fees.ini /mnt/share/treasurer/fee_audit.csv

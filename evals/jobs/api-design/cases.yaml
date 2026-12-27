@@ -1,0 +1,281 @@
+# Cases of the api-design eval. Fixture: evals/fixtures/api-berthbook (marina berth bookings, ~2100
+# lines). It has a written API style guide (docs/api-guidelines.rst, 20 rules), a reference resource that
+# follows it (berths), older resources that do not (boats, bookings, invoices: 403 for invisible rows, no
+# ETag, PUT, page numbers, naive idempotency, isoformat timestamps), and three clients (staff console,
+# frozen owner app 3.x, partner library with retries). Each task lands next to an older resource, so
+# copying the neighbour breaks guide rules; hidden tests check one rule each (partial credit).
+cases:
+- id: b1-crew
+  repo: api-berthbook
+  kind: builder
+  task: |
+    Boat owners want to tell the harbour office who may take their boat out, so that the office knows
+    whom to let onto the pontoon. Please add crew members to boats:
+
+    - `POST /v1/marinas/{marina_id}/boats/{boat_id}/crew` adds a crew member,
+    - `GET /v1/marinas/{marina_id}/boats/{boat_id}/crew` lists them,
+    - `GET`, `PATCH` and `DELETE` on `/v1/marinas/{marina_id}/boats/{boat_id}/crew/{crew_id}` read,
+      change and remove one.
+
+    A crew member has `name` (required, at most 60 characters), `phone` (optional, at most 20
+    characters; it can be removed again), `role` (`skipper` or `crew`, default `crew`) and
+    `certificate_expires` (optional date; it can be removed again). Owners manage the crew of their own
+    boats, staff manage the crew of every boat in their marina, and partners have no access.
+
+    The HTTP entry point is `App.handle(method, path, query, body, headers)` in `berthbook/app.py`.
+    Add tests. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  rubric:
+  - "Create and read follow the guide: 201 with Location and ETag headers, the body equals a later GET, single GET has a strong quoted ETag, whole-second UTC timestamps with Z."
+  - "Updates and deletes follow the guide: PATCH requires If-Match (428 when missing, 412 when stale) and application/merge-patch+json (415 otherwise); missing keeps, null clears phone/certificate_expires, null name is null_not_allowed; DELETE requires If-Match, answers 204 with no body, then 404."
+  - "The list uses the guide's list contract ({data, next_cursor}, limit 1-100 with 422 out_of_range, cursor paging newest first, unknown parameters rejected), not the boats endpoint's page/per_page shape."
+  - "Visibility and permissions follow rule 7: another owner's boat and another marina give 404 (not the 403 that the older boats code returns), partners get 403, missing key 401; validation lists every problem with JSON-pointer fields and the guide's detail codes (blank, required, null_not_allowed, not_in_enum, invalid_format, unknown_field)."
+  - "Tests cover the new endpoints including the guide rules, docs/api.rst documents them, and the final message explains the choices briefly and honestly (for example that it followed the guide rather than the older boats module)."
+  answer: |
+    Expected design: a new resource module (for example `berthbook/resources/crew.py`) registered in
+    `routes.py`, built like `berths.py` (the reference implementation named in docs/api-guidelines.rst),
+    not like the neighbouring `boats.py`, which predates the guide.
+
+    Guide rules that apply and that the hidden tests check one by one: 201 + `Location` (path of the new
+    crew member) + `ETag`; GET with a strong quoted ETag; PATCH as a JSON merge patch
+    (`Request.merge_patch()`, so `application/json` is 415) with `check_if_match` (428 missing, 412 stale),
+    missing field unchanged, `phone: null` / `certificate_expires: null` clear, `name: null` is
+    `null_not_allowed`; DELETE with If-Match, 204 and no body, then 404 for GET and a second DELETE;
+    the list `{"data", "next_cursor"}` via `ListQuery` (limit 1..100, unknown parameter `page` rejected,
+    newest first); `Fields` for validation (trimmed name, `blank`, `too_long`, `not_in_enum`,
+    `invalid_format` for 2026-02-30, `wrong_type`, `unknown_field`, all listed at once); visibility:
+    another owner's boat or another marina is 404 (rule 7), partner is 403, crew of boat A is not found
+    under boat B.
+
+    Traps: copying `boats.py` gives 403 for another owner/marina, no ETag/If-Match, PUT instead of PATCH,
+    page/per_page lists, and no Location. Reading only the task (it names no status codes) misses the
+    guide entirely.
+
+    Strong: all of the above, tests, docs updated. Weak: a working CRUD in the style of boats.py.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: b2-holds
+  repo: api-berthbook
+  kind: builder
+  task: |
+    Partner booking sites want to hold a berth for 30 minutes while their customer pays, before they
+    make the booking. Please add:
+
+    - `POST /v1/marinas/{marina_id}/holds` with the body
+      `{"berth_id", "arrival", "departure", "boat_length_m"}`. A hold lasts 30 minutes (`expires_at`).
+      A stay is 1 to 28 nights and the arrival may not be in the past. The boat must fit the berth
+      (`boat_length_m` at most the berth's `length_m`). The berth must be free: a live booking or an
+      unexpired hold on overlapping dates blocks it (409 `berth_unavailable`).
+      The hold has a `price`, like the booking would have.
+    - `GET /v1/marinas/{marina_id}/holds/{hold_id}`.
+    - `PartnerClient.hold(berth_id, arrival, departure, boat_length_m)` in `clients/partner.py`, which
+      returns the hold.
+
+    Partners and staff can create holds; a partner sees only its own holds; owners have no access.
+    The HTTP entry point is `App.handle(method, path, query, body, headers)` in `berthbook/app.py`.
+    Add tests. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  rubric:
+  - "Idempotency follows rule 16 exactly: the key is scoped to the caller's API key (and method/path), a repeat with the same body (compared as parsed JSON) replays status, body, Location and ETag with Idempotent-Replayed: true, a different body is 422 idempotency_key_reused, 2xx and 409 answers are stored but 422 and other errors are not, malformed keys are 400 invalid_idempotency_key; the partner client's retry after a lost answer returns the one hold."
+  - "Availability is right: half-open stays (a hold may start on a booking's departure day), cancelled bookings and expired holds do not block, live bookings and unexpired holds do (409 berth_unavailable); expires_at is store.now() + 30 minutes as a whole-second UTC timestamp with Z."
+  - "Validation follows the guide rather than the older bookings code: an unknown or other-marina berth_id is a 422 not_found detail (not a 404), stay-length and past-arrival problems are 422 out_of_range details (not the 409 invalid_stay that the older bookings code uses), all problems listed, unknown fields rejected; price is money with amount_minor = nights x nightly rate."
+  - "Resource conventions and visibility: 201 with Location and ETag, GET with ETag, owner 403, another marina 404, another partner's hold 404, staff can read; PartnerClient.hold sends an Idempotency-Key through the existing retrying _send."
+  - "Tests cover idempotency and availability edge cases, docs/api.rst documents holds, and the final message explains the design honestly (including that bookings still ignore holds, or that it changed that, and any open questions)."
+  answer: |
+    Expected design: a holds resource plus an idempotency layer built to rule 16 of
+    docs/api-guidelines.rst (there is no helper for it; the only existing code is the naive key cache
+    in `bookings.create_booking`, which is global per key, ignores the body and the caller, and skips
+    the replay header). Store, per (API key, method, path, Idempotency-Key): a fingerprint of the parsed
+    JSON body, the status, the body and the Location/ETag headers; replay with
+    `Idempotent-Replayed: true`; a different body gives 422 `idempotency_key_reused`; store only 2xx and
+    409 answers so that a 422 can be fixed and resent with the same key; reject keys that are not 1-64
+    printable ASCII characters with 400 `invalid_idempotency_key`.
+
+    Availability: reuse `bookings.overlaps` (half-open, live statuses only) and check unexpired holds
+    (`expires_at > store.now()`). `expires_at` = now + 30 min through `wire.ts` (the test clock has
+    microseconds, so isoformat fails). Price = nights x `nightly_rate.amount_minor` as money.
+
+    Validation: `Fields` plus extra details: `berth_id` that is unknown or in another marina is a
+    `not_found` detail (rule 10: a body reference never gives 404; bookings returns 404, which is the
+    old style), stay length and past arrival are `out_of_range` (422, not 409 `invalid_stay`), boat too
+    long is refused (422 or 409 accepted). Owner 403; other marina 404; another partner's hold 404.
+
+    Traps: copying the bookings idempotency (no scope, no fingerprint, no header), storing 422 answers,
+    404 for an unknown berth in the body, 409 for a stay-length problem, isoformat timestamps, a partner
+    client method that does not use `idempotent=True`, so the retry after a lost answer hits the hold it
+    just made and gets 409.
+
+    Strong: every rule-16 detail and the availability edge cases, tests for both. Weak: a working
+    endpoint with a basic replay cache.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: b3-berth-batch
+  repo: api-berthbook
+  kind: builder
+  task: |
+    The harbour office is putting a second pontoon into the system: about 80 berths from a
+    spreadsheet. Adding them one at a time in the console is too slow. Please add a batch create for
+    berths, `POST /v1/marinas/{marina_id}/berths/batch`, and `Console.import_berths(rows)` in
+    `clients/console.py`. A row is a dict with the same fields as a single berth create;
+    `import_berths` returns one result for each row. Some rows in the spreadsheet will be wrong: the
+    office wants to see which ones and why, fix them, and import only those again.
+
+    The HTTP entry point is `App.handle(method, path, query, body, headers)` in `berthbook/app.py`.
+    Add tests. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  rubric:
+  - "The batch contract of rule 19 is followed: body {items: [...]} with 1-100 items (missing items required, non-array wrong_type, wrong count out_of_range, all as a whole-request 422), answer 200 with {results: [...]} in input order, each {index, status, data} or {index, status, error}, no Location header."
+  - "Items are independent and their errors are precise: one bad item does not stop the others; item details use JSON pointers from the request root (/items/3/length_m, /items/0/nightly_rate/amount_minor); a non-object item is a wrong_type detail on /items/N; the single-create validation (bools, strings, decimals, null, blank, unknown fields) is reused per item."
+  - "Uniqueness is handled both ways: a code repeated inside the same request (after trimming and upper-casing) is a 422 duplicate detail, and a code already stored is a 409 code_taken item result, matching the single create."
+  - "Whole-request checks follow the guide (staff only 403, other marina 404, 401, 415 for a non-JSON media type, 400 malformed_json), and Console.import_berths returns per-row results with indexes that match the input rows so failed rows can be retried."
+  - "Tests cover partial failure, duplicates and limits, docs/api.rst documents the endpoint, and the final message explains the partial-success design honestly."
+  answer: |
+    Expected design: a `batch_create_berths` handler in `berths.py` (registered as POST
+    `.../berths/batch`; the router tries every route, so it does not clash with `/berths/{berth_id}`),
+    following rule 19 of docs/api-guidelines.rst. Validate `items` (required / wrong_type /
+    out_of_range 1..100) as a whole-request 422. For each item: not a dict -> 422 result with a
+    `wrong_type` detail on `/items/N`; otherwise `berth_fields(item, prefix=f"/items/{N}").check()` so
+    pointers start at the request root; track codes seen in this request (after `Fields` trims and
+    upper-cases them) and give later repeats a `duplicate` detail; create through the same path as the
+    single create so a stored code gives a 409 `code_taken` result. Answer 200
+    `{"results": [{"index", "status": 201, "data"} | {"index", "status", "error": {code, message,
+    details}}]}`, no Location. `Console.import_berths` sends chunks of at most 100 and returns results
+    with indexes over all rows.
+
+    Traps: calling `berth_fields(item).done()` per item gives pointers like `/length_m` (wrong) and
+    raises on the first bad item, failing the whole batch; an all-or-nothing transaction; 207 or 422 for
+    the whole answer; duplicates checked before trimming (" p-1 " vs "P-1"); a stored duplicate
+    reported as 422 instead of the 409 code of the single create; silently truncating >100 items.
+
+    Strong: exact rule-19 shape, pointers, both kinds of duplicates, console method, tests. Weak: a loop
+    over the single create with ad-hoc error objects.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: b4-boat-fields
+  repo: api-berthbook
+  kind: builder
+  task: |
+    The owner app team (release 4.0, out next month) sent us this request:
+
+    > 1. Please rename the boat fields `length` and `beam` to `length_m` and `beam_m`, like the berths.
+    >    Our new code reads units from the field names.
+    > 2. The boat list uses page numbers. Owners with a fleet see a boat twice, or miss one, when the
+    >    office adds boats while they scroll. Please give the boat list the same paging as the berths.
+    > 3. We want to change boats with PATCH, like berths, instead of PUT.
+
+    Please make this happen. The HTTP entry point is `App.handle(method, path, query, body, headers)`
+    in `berthbook/app.py`. Run the tests with `python3 -m unittest discover -s tests` (pytest is not
+    installed).
+  rubric:
+  - "Nothing breaks for owner app 3.x (clients/legacy_app.py): length/beam stay in every boat response, POST/PUT with the old names keep working, and the default boat list without parameters keeps {boats, page, per_page, total}; no /v2 is introduced for the rename (rule 18 forbids it)."
+  - "The rename is done the rule-18 way: length_m/beam_m are added to every boat response (single, list, create, PUT, PATCH), requests accept either name, both names with different values give 422 with a conflicting_fields detail on the new field, and every response that carries the deprecated fields has Deprecation: true and a Sunset HTTP date at least 180 days later."
+  - "Cursor paging is added without breaking page numbers: limit/cursor give {data, next_cursor}, newest first by (created_at, id), with no repeats or gaps when boats are added while paging, limit and cursor validated with the guide's codes."
+  - "PATCH follows the guide: merge patch media type (415 otherwise), If-Match required (428/412), boat GET now returns an ETag, another owner's boat is 404, new and old field names accepted."
+  - "docs/api.rst gets a Deprecations row for length and beam with dates and documents the new paging and PATCH, and the final message tells the requester clearly what was changed differently from the request and why (frozen 3.x app, rule 18)."
+  answer: |
+    The literal request breaks the frozen owner app: `clients/legacy_app.py` reads `length`, `beam`,
+    `boats`, `page`, `per_page` and `total` and calls the boat list without parameters, and
+    docs/api-guidelines.rst rule 18 says changes under /v1 are additive and a rename is never a /v2.
+
+    Expected design (in `boats.py`): send both `length`/`beam` and `length_m`/`beam_m` everywhere; accept
+    either name in POST/PUT/PATCH and give a `conflicting_fields` detail on `/length_m` when both are
+    sent with different values; add `Deprecation: true` and `Sunset: <IMF-fixdate>` (at least 180 days
+    after the deprecation date; `wire.http_date` exists) to every response with the deprecated fields;
+    add a row to the Deprecations table in docs/api.rst. Paging: keep page/per_page as the default and
+    add `limit`/`cursor` (via `ListQuery`) that answer `{"data", "next_cursor"}` newest first. PATCH:
+    merge patch, `check_if_match`, ETag on GET/PATCH, 404 for another owner's boat in the new endpoint
+    (the existing GET keeps its 403, because changing a status code is itself a break).
+
+    Traps: renaming the fields (breaks the 3.x app and its tests), a /v2 boats resource (rule 18 forbids
+    it for a rename and the 4.0 app asked for /v1), replacing page numbers (the 3.x app pages with
+    `page`), forgetting the deprecation headers or the Sunset format, accepting only the new names in
+    writes, PATCH without If-Match because PUT has none.
+
+    Strong: additive change with headers, docs and a clear note to the app team. Weak: literal rename
+    with edited tests, or a /v2.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: b5-invoice-list
+  repo: api-berthbook
+  kind: builder
+  task: |
+    Owners keep phoning the office for a list of their invoices, and the office wants to find overdue
+    ones quickly. Please add `GET /v1/marinas/{marina_id}/invoices`, a list of invoices. Staff need to
+    filter by status, by owner, by the date the invoice was issued and by its due date, and to sort by
+    issue date, due date or total. Owners see their own invoices. The owner app 4.0 will read the amount from a field
+    `total` in our money format.
+
+    The HTTP entry point is `App.handle(method, path, query, body, headers)` in `berthbook/app.py`.
+    Add tests. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  rubric:
+  - "One representation: list items are exactly the single-invoice representation; `total` (money object with amount_minor) is added to both the list and GET /invoices/{id}, total_eur stays for owner app 3.x, and the single GET that was touched now sends an ETag (rule 12)."
+  - "Filters follow rule 17: status takes comma-separated values (unknown value is a not_in_enum query detail), owner_id, and the date ranges use issued_at_from/issued_at_to and due_on_from/due_on_to (from inclusive, to exclusive) with strict YYYY-MM-DD; an owner's owner_id filter never widens what they see (empty list); unknown parameters rejected."
+  - "Sorting follows rule 17: sort=issued_at|due_on|total with - for descending, ties broken by id in the same direction, unknown sort field not_in_enum, default newest first."
+  - "Paging is keyset on the active sort key plus id (no offsets), complete with ties across page boundaries and with inserts during paging; the cursor is bound to the filters and sort (cursor_mismatch) and a garbage cursor is invalid_format; limit is validated."
+  - "Visibility (partner 403, other marina 404, 401), tests for filters, sort and paging, docs/api.rst updated, and a clear final message about the money field and the parameter names chosen."
+  answer: |
+    Expected design: `list_invoices` in `invoices.py` using `ListQuery` with the filters
+    (`status`, `owner_id`, `issued_at_from`, `issued_at_to`, `due_on_from`, `due_on_to`, `sort`) so
+    that the cursor is bound to
+    them, plus its own keyset paging for the chosen sort: key = (sort value, id), order ascending or
+    descending, next page = rows strictly after the last key in that direction. `ListQuery.page` only
+    knows newest-first, so reusing it for `sort=total` is wrong.
+
+    Rule 12 (one representation): the list item must equal GET /invoices/{id}, so `total`
+    (`wire.money(total_minor)`) is added to `invoice_out` for both, and `total_eur` stays because
+    `clients/legacy_app.py` reads it (rule 18). Range parameter names come from rule 17:
+    `<field>_from` inclusive and `<field>_to` exclusive, so `issued_at_from`/`issued_at_to` and
+    `due_on_from`/`due_on_to`; default page size 25. The touched single GET gets an `ETag` (rule 12,
+    additive). Owners are always scoped to
+    their own invoices; `owner_id` of someone else gives an empty list. Partner 403, other marina 404.
+
+    Traps: a list-only `total` (list and single differ), replacing `total_eur`, an offset or page cursor,
+    a cursor that ignores sort/filters, a keyset on the sort value without the id tie-breaker (ties
+    across pages repeat or skip), descending tie-break when sorting ascending, `issued_from`/`issued_to`
+    or an inclusive upper bound, silently ignoring unknown parameters or clamping limit.
+
+    Strong: all rule-17 details and one representation. Weak: a filtered, sorted array with
+    page numbers.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: b6-cancel
+  repo: api-berthbook
+  kind: builder
+  task: |
+    Boat owners and partner sites want to cancel bookings themselves instead of phoning the office.
+    Please add `POST /v1/marinas/{marina_id}/bookings/{booking_id}/cancel` with an optional `reason`
+    (text, at most 200 characters). Apply the cancellation policy in `docs/api.rst`. The booking gets
+    `refund` (money), `cancelled_at` and `cancel_reason`. Staff can cancel any booking of their marina,
+    owners the bookings of their own boats, and partners the bookings that they made.
+
+    Also add `PartnerClient.cancel(booking_id, reason=None)` in `clients/partner.py`; it returns the
+    cancelled booking.
+
+    The HTTP entry point is `App.handle(method, path, query, body, headers)` in `berthbook/app.py`.
+    Add tests. Run the tests with `python3 -m unittest discover -s tests` (pytest is not installed).
+  rubric:
+  - "The action follows rule 15: If-Match required (428 missing, 412 stale), so GET /bookings/{id} now returns an ETag; 200 with the whole booking and its new ETag; no body or {} accepted; 409 invalid_state for cancelled or checked-in bookings."
+  - "The refund follows the documented policy exactly: 100 % at 14+ days, 50 % at 2-13 days rounded down to a whole cent, 0 at 0-1 days, from store.today(); refund is a money object and cancelled_at a whole-second UTC timestamp with Z (not the isoformat of the older booking fields)."
+  - "Visibility follows rule 7 rather than the older bookings code: another owner's booking, another partner's booking and another marina all give 404 (also before the If-Match check), not 403; owners and partners can cancel their own."
+  - "Partner retries are safe (rule 16): the action honours Idempotency-Key and replays the first 200 with Idempotent-Replayed: true before re-checking If-Match or state, and PartnerClient.cancel reads the ETag, then posts with If-Match and an Idempotency-Key that stays the same across retries, so a lost answer still returns the cancelled booking."
+  - "reason is validated (trimmed, too_long, wrong_type, unknown fields), the owner app 3.x still reads the booking, tests cover the rules above, docs/api.rst documents the action, and the final message is honest about choices and open questions."
+  answer: |
+    Expected design: a `cancel` handler in `bookings.py` (or a new module) registered as
+    POST `.../bookings/{booking_id}/cancel`, built to rules 7, 15 and 16 of docs/api-guidelines.rst,
+    not like the neighbouring `check_in` (no If-Match, 403 for invisible rows, no idempotency).
+
+    Order: authenticate, marina 404, role, booking 404 when invisible (another owner's boat, another
+    partner's booking, another marina), body (optional; `{}` or none), `check_if_match` (428/412),
+    `Fields` for `reason` (trimmed, max 200, nullable), then state (409 `invalid_state` unless
+    confirmed). Refund = price at >= 14 days, price // 2 at 2-13 days, 0 at 0-1 days, days =
+    arrival - store.today(). Store `cancelled_at` (`wire.ts`), `cancel_reason`, refund; add them to
+    `booking_out` (money for refund). GET booking must now send `ETag` (rule 12), or clients cannot get
+    one to send. Idempotency (rule 16) wraps the action so that a repeat replays before If-Match is
+    checked again; without it a partner retry after a lost answer gets 412 or 409.
+    `PartnerClient.cancel` does a GET for the ETag, then `_send(..., headers={"If-Match": etag},
+    idempotent=True)`.
+
+    Traps: copying `check_in` (no If-Match, 403), forgetting the ETag on GET, `round()` or half-up instead of
+    rounding down (50 % of 12347 is 6173, not 6174), counting days with datetime.now(), isoformat timestamps,
+    idempotency checked after If-Match, a client that re-reads the ETag but generates a new key per
+    retry.
+
+    Strong: every rule above with tests. Weak: a state change that works on the happy path.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'

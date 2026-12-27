@@ -5,3 +5,4 @@ __pycache__/
 /cache/
 evals/results/raw/
 .private-terms
+evals/results/screen*/

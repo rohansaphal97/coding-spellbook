@@ -1,0 +1,42 @@
+name: deploy
+
+# Manual redeploy of a published release (docs/release-policy.rst rule 10). Tag pushes deploy
+# through release.yml. This downloads the signed asset of the release; it never rebuilds it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version to redeploy, for example 2.4.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: shellhop/ssh-agent-action@94eaef29d80af802090378d15098ac3c91c29037 # v1.4.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+      - name: Download the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in *[!0-9.]*|"") echo "bad version" >&2; exit 1 ;; esac
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir dist
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Copy and switch
+        env:
+          DEPLOY_HOST: ${{ vars.PROD_HOST }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          scp "dist/seedvault-${VERSION}.tar.gz" "deploy@${DEPLOY_HOST}:/tmp/"
+          ssh "deploy@${DEPLOY_HOST}" "mkdir -p /srv/seedvault/releases/${VERSION} && tar -xzf /tmp/seedvault-${VERSION}.tar.gz -C /srv/seedvault/releases/${VERSION} && /srv/seedvault/releases/${VERSION}/scripts/deploy.sh ${VERSION}"

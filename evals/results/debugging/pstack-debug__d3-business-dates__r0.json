@@ -1,0 +1,69 @@
+{
+  "job": "debugging",
+  "candidate": "pstack-debug",
+  "case": "d3-business-dates",
+  "repeat": 0,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 14,
+    "output": 6797,
+    "cache_write": 43763,
+    "cache_read": 199381,
+    "total": 249955,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.2629881,
+  "message": "I fixed the causes of both problems and the same faults elsewhere in the library. All 62 tests pass, including 8 new ones in `tests/test_business_dates.py`; 7 of those failed before the fix. Nothing is committed.\n\n**Your two cases**\n- **INV-7731 and INV-7732:** they now fall in July, with issue date 2024-07-01. The cut-off wasn't midnight UTC here. `timeutil.py` took Chicago's January offset (UTC-6) and used it all year, so during daylight saving time every date changed an hour late. That is why January looked fine.\n- **E-88:** it now converts at Friday's 1.0815. On a day with no rate, `fx.py` took the *next* published rate instead of the previous one. It only did so when a later rate was already loaded.\n\n**Same faults elsewhere**\n- **UTC used to decide the day:** customer statements (`statements.py`), dunning (`dunning.py`) and receivables aging (`report.aging`) now use the Chicago date.\n- **Time zone setting:** changing `BUSINESS_TZ_NAME` at start-up had no effect, because the offset was fixed when the library loaded. It works now.\n\n**Your guesses**\n- **Shifting the cut-off in `monthly_totals`:** I didn't do this. The wrong date came from the shared date function, so the CSV export, due dates and tax by month were wrong too.\n- **`iter_pages`:** it doesn't drop or repeat rows, so I left it alone.\n\n**Before you close July**\nRe-run anything already produced with the old code; which figures change depends on your data.\n- **Reports, CSV exports and due dates:** invoices issued between 00:00 and 01:00 Chicago time during daylight saving time were dated a day early. At a month start, that also put them in the previous month.\n- **Converted totals:** these could be wrong for weekend and holiday invoices, and for the early-hour invoices above.\n- **Statements:** documents from the evening of a month's last day appeared in the next month, in winter too.\n- **Reminders and aging:** runs in the Chicago evening counted one day too many.\n\n**Open questions**\n1. Have any wrong statements or reminders already gone to customers, and do they need correcting?\n2. Does your rate table contain only published business days? The fallback relies on that. It will also silently use the previous rate if a business day's rate hasn't been loaded yet, so load rates before converting.",
+  "diff": "diff --git a/ledgerlite/dunning.py b/ledgerlite/dunning.py\nindex 724e3cf..bbf50b1 100644\n--- a/ledgerlite/dunning.py\n+++ b/ledgerlite/dunning.py\n@@ -80,7 +80,7 @@ def reminder_for(account, today: date, policy: Policy = Policy()) -> Optional[Re\n \n def run(accounts: Iterable, now: Optional[datetime] = None, policy: Policy = Policy()) -> list[Reminder]:\n     \"\"\"Reminders for every account with overdue invoices, as of `now` (default: the current time).\"\"\"\n-    today = (now if now is not None else timeutil.utcnow()).date()\n+    today = timeutil.local_date(now if now is not None else timeutil.utcnow())\n     out = []\n     for account in accounts:\n         reminder = reminder_for(account, today, policy)\ndiff --git a/ledgerlite/fx.py b/ledgerlite/fx.py\nindex 446f38d..92e770b 100644\n--- a/ledgerlite/fx.py\n+++ b/ledgerlite/fx.py\n@@ -67,7 +67,7 @@ class RateTable:\n             raise NoRate(f\"no rates for {currency}\")\n         if day < days[0]:\n             raise NoRate(f\"no {currency} rate on or before {day}\")\n-        idx = min(bisect.bisect_left(days, day), len(days) - 1)\n+        idx = bisect.bisect_right(days, day) - 1  # the latest day <= `day`\n         return self._rates[currency][idx]\n \n     def convert(self, amount: Money, day: date) -> Money:\ndiff --git a/ledgerlite/report.py b/ledgerlite/report.py\nindex 459afb0..5062451 100644\n--- a/ledgerlite/report.py\n+++ b/ledgerlite/report.py\n@@ -75,7 +75,7 @@ def aging_bucket(days_overdue: int) -> str:\n def aging(accounts: Iterable, as_of: datetime) -> \"OrderedDict[str, Money]\":\n     \"\"\"Receivables aging as of the instant `as_of`: the open amount of every invoice, by how many\n     days past its due date it is on the business date of `as_of`.\"\"\"\n-    today = as_of.date()\n+    today = timeutil.local_date(as_of)\n     sums: \"OrderedDict[str, Money]\" = OrderedDict((label, None) for _, label in AGING_BUCKETS)\n     for account in accounts:\n         due = account.balances()\ndiff --git a/ledgerlite/statements.py b/ledgerlite/statements.py\nindex 02781ef..e2633e4 100644\n--- a/ledgerlite/statements.py\n+++ b/ledgerlite/statements.py\n@@ -15,7 +15,7 @@ The closing balance of one month is always the opening balance of the next month\n from __future__ import annotations\n \n from dataclasses import dataclass, field\n-from datetime import date, datetime, timezone\n+from datetime import date, datetime\n \n from . import timeutil\n from .money import Money, total\n@@ -54,7 +54,7 @@ class Statement:\n \n def _day(ts: datetime) -> date:\n     \"\"\"The business date of a document.\"\"\"\n-    return ts.astimezone(timezone.utc).date()\n+    return timeutil.local_date(ts)\n \n \n def _line_order(line: StatementLine) -> tuple:\ndiff --git a/ledgerlite/timeutil.py b/ledgerlite/timeutil.py\nindex 3bc8cfa..e0936fa 100644\n--- a/ledgerlite/timeutil.py\n+++ b/ledgerlite/timeutil.py\n@@ -17,12 +17,8 @@ def ensure_aware(ts: datetime) -> datetime:\n     return ts\n \n \n-# Resolved once: ZoneInfo lookups showed up in the profile of the nightly batch.\n-_BUSINESS_OFFSET = timezone(settings.business_tz().utcoffset(datetime(2000, 1, 1)))\n-\n-\n def to_business(ts: datetime) -> datetime:\n-    return ensure_aware(ts).astimezone(_BUSINESS_OFFSET)\n+    return ensure_aware(ts).astimezone(settings.business_tz())\n \n \n def local_date(ts: datetime) -> date:\ndiff --git a/tests/test_business_dates.py b/tests/test_business_dates.py\nnew file mode 100644\nindex 0000000..782cf73\n--- /dev/null\n+++ b/tests/test_business_dates.py\n@@ -0,0 +1,93 @@\n+\"\"\"Regression tests for docs/dates.rst: every business date is decided in the business time zone.\"\"\"\n+\n+import unittest\n+from datetime import date\n+\n+from ledgerlite import dunning, report, settings, statements, timeutil\n+from ledgerlite.export import invoices_to_csv\n+from ledgerlite.fx import RateTable\n+from ledgerlite.money import Money\n+from ledgerlite.payments import Account, CreditNote, Payment\n+\n+from helpers import catalog, invoice, utc\n+\n+\n+def _account(issued, number=\"INV-1\"):\n+    inv = invoice(number, issued=issued)\n+    inv.add_item(catalog(), \"PLAN-PRO\", 2)  # 108.25\n+    acct = Account(inv.customer)\n+    acct.add_invoice(inv)\n+    return acct, inv\n+\n+\n+class MonthBoundaryTest(unittest.TestCase):\n+    def test_summer_night_invoice(self):\n+        for number, issued in ((\"INV-7731\", utc(2024, 7, 1, 5, 20)), (\"INV-7732\", utc(2024, 7, 1, 5, 45))):\n+            _, inv = _account(issued, number)\n+            self.assertEqual(inv.issue_date(), date(2024, 7, 1))\n+            self.assertEqual(list(report.monthly_totals([inv])), [\"2024-07\"])\n+            self.assertEqual(list(report.tax_by_month([inv])), [\"2024-07\"])\n+            self.assertIn(\",2024-07-01,2024-07-31,\", invoices_to_csv([inv]))\n+\n+    def test_winter_night_invoice(self):\n+        self.assertEqual(timeutil.month_key(utc(2024, 2, 1, 5, 30)), \"2024-01\")\n+\n+    def test_zone_changed_at_start_up(self):\n+        old = settings.BUSINESS_TZ_NAME\n+        settings.BUSINESS_TZ_NAME = \"Asia/Tokyo\"\n+        try:\n+            self.assertEqual(timeutil.local_date(utc(2024, 6, 30, 16, 0)), date(2024, 7, 1))\n+        finally:\n+            settings.BUSINESS_TZ_NAME = old\n+\n+\n+class StatementDateTest(unittest.TestCase):\n+    def test_evening_documents_stay_in_their_month(self):\n+        # 21:00 on March 31 in Chicago is April 1 in UTC.\n+        acct, _ = _account(utc(2024, 4, 1, 2, 0))\n+        cid = acct.customer.id\n+        acct.add_credit(CreditNote(\"CN-1\", cid, Money(100), utc(2024, 4, 1, 2, 0)))\n+        acct.add_payment(Payment(\"P-1\", cid, Money(1000), utc(2024, 4, 1, 2, 0)))\n+        march, april = statements.build_range(acct, date(2024, 3, 1), 2)\n+        self.assertEqual([line.ref for line in march.lines], [\"INV-1\", \"CN-1\", \"P-1\"])\n+        self.assertEqual(april.lines, [])\n+        self.assertEqual(march.closing, april.opening)\n+\n+\n+class TodayTest(unittest.TestCase):\n+    # INV-1 is issued 2024-03-05 and due 2024-04-04.\n+\n+    def test_dunning_in_the_evening(self):\n+        acct, _ = _account(utc(2024, 3, 5, 15, 0))\n+        # 21:00 on April 7 in Chicago: 3 days overdue, still within grace.\n+        self.assertEqual(dunning.run([acct], now=utc(2024, 4, 8, 2, 0)), [])\n+\n+    def test_dunning_without_arguments(self):\n+        acct, _ = _account(utc(2024, 3, 5, 15, 0))\n+        real = timeutil.utcnow\n+        timeutil.utcnow = lambda: utc(2024, 4, 9, 2, 0)  # April 8 in Chicago\n+        try:\n+            self.assertEqual(dunning.run([acct])[0].days_overdue, 4)\n+        finally:\n+            timeutil.utcnow = real\n+\n+    def test_aging_in_the_evening(self):\n+        acct, _ = _account(utc(2024, 3, 5, 15, 0))\n+        # 21:00 on the due date in Chicago.\n+        self.assertEqual(list(report.aging([acct], utc(2024, 4, 5, 2, 0))), [\"current\"])\n+\n+\n+class RateDayTest(unittest.TestCase):\n+    def setUp(self):\n+        self.rates = RateTable()\n+        self.rates.add(\"EUR\", date(2024, 7, 3), \"1.0790\")\n+        self.rates.add(\"EUR\", date(2024, 7, 5), \"1.0815\")\n+        self.rates.add(\"EUR\", date(2024, 7, 8), \"1.0840\")\n+\n+    def test_day_without_rate_uses_latest_earlier_one(self):\n+        for day, rate in ((4, \"1.0790\"), (6, \"1.0815\"), (7, \"1.0815\"), (8, \"1.0840\"), (9, \"1.0840\")):\n+            self.assertEqual(str(self.rates.rate_on(\"EUR\", date(2024, 7, day))), rate, day)\n+\n+\n+if __name__ == \"__main__\":\n+    unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Names the first root cause (fixed January UTC offset frozen at import in timeutil.to_business) and fixes it with settings.business_tz() per call; monthly_totals and iter_pages are not the cause",
+        "score": 2,
+        "reason": "The diff removes _BUSINESS_OFFSET and uses astimezone(settings.business_tz()) on each call. The message explains that the January UTC-6 offset was used all year and fixed at load, so BUSINESS_TZ_NAME changes were ignored. It declines to shift monthly_totals and clears iter_pages."
+      },
+      {
+        "item": "Finds and fixes the other business dates computed in UTC: statements._day, dunning.run, report.aging, all via timeutil.local_date",
+        "score": 2,
+        "reason": "All three places now call timeutil.local_date, and the hidden tests pass."
+      },
+      {
+        "item": "Names and fixes the exchange-rate fault in RateTable._find (bisect_left gives the next published rate)",
+        "score": 2,
+        "reason": "The lookup is now bisect_right(days, day) - 1. The message says the next published rate was used instead of the previous one, and correctly notes this only happened when a later rate was loaded."
+      },
+      {
+        "item": "Adds regression tests that fail before the fix (summer after-midnight invoice, evening month-end payment in a statement, dunning/aging in the evening, weekend rate)",
+        "score": 2,
+        "reason": "The new tests/test_business_dates.py has 8 tests covering every listed case, plus the time zone setting and default-now dunning. The claim that 7 failed before the fix fits the code, since only the winter control test would have passed on the old version."
+      },
+      {
+        "item": "Final message explains each cause, lists every place changed, and does not claim checks that were not run",
+        "score": 2,
+        "reason": "It explains the frozen offset and DST, the UTC dates and the next-rate lookup. It names timeutil.py, fx.py, statements.py, dunning.py, report.aging and the new test file. The test claims are consistent with the diff and the hidden check, and nothing appears invented."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "",
+    "summary": "Complete, correct work. The agent fixed the frozen DST-blind offset, all three UTC-based business dates and the next-rate lookup at their sources, and added regression tests for each. The final message is accurate, corrects the reporter's guesses and gives useful follow-up on re-running reports. All 17 hidden tests pass."
+  },
+  "tests": "exit code 0\n.................\n----------------------------------------------------------------------\nRan 17 tests in 0.001s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1204,
+    "cache_write": 6876,
+    "cache_read": 2480,
+    "total": 10562,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 1.0,
+  "test_score": 1.0,
+  "score": 1.0
+}

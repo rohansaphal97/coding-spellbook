@@ -1,0 +1,249 @@
+# Cases of the deploy-ci-cd eval. Hidden checks are in hidden/<id>/, reference solutions in solution/<id>/.
+# Every task: no network, no docker, no GitHub. Tests run with `python3 -m unittest discover -s tests`.
+# Each hidden test checks one rule that the repository states (docs/*.rst, SECURITY.rst, tool docstrings),
+# so the test share gives partial credit rule by rule.
+cases:
+- id: o1-monorepo-ci
+  repo: ops-quayside
+  kind: builder
+  task: |
+    CI on quayside takes about 25 minutes for every pull request, even when someone fixes a typo in the
+    docs: every PR runs all tests on three Python versions, the docs build and the image build. Please
+    rework .github/workflows/ci.yml so that a pull request only runs the work its changes need. The
+    platform team will review the change against our CI rules before it is merged.
+
+    You cannot run GitHub Actions here (the network is blocked); check your work by reading it. Unit tests
+    run with `python3 -m unittest discover -s tests`. The check after your work reads
+    .github/workflows/ci.yml.
+  rubric:
+  - Path filtering is done inside the workflow with tools/changes.py in a changes job (checkout with fetch-depth 0, BASE_SHA passed through env, outputs exposed), and the api, worker and docs jobs are gated on its outputs; there are no paths filters on the triggers.
+  - ci-ok needs every other job, runs with always() (or !cancelled()), and fails when a needed job failed or was cancelled while treating skipped jobs as passed.
+  - Each service is tested with its make target on exactly the versions in docs/ci-policy.rst (api 3.10/3.11/3.12, worker 3.11/3.12, quoted), with fail-fast false, installing its own lock file with --require-hashes and a pip cache keyed on that lock file.
+  - make dist runs in one job whose tarball reaches the image job through upload/download-artifact, and concurrency cancels in-progress runs only for pull requests; pins, minimal permissions, timeouts and persist-credentials false are kept.
+  - The final message explains the design (why the filter is not on the triggers, why ci-ok uses always()) and says that the workflow was not run.
+  answer: |
+    Strong answer: reads docs/ci-policy.rst, SECURITY.rst and the docstring of tools/changes.py before
+    editing. Keeps `on: pull_request` and `push: branches: [main]` with no paths filters (a workflow that does
+    not start never reports the required check `ci-ok`). Adds a `changes` job: checkout with
+    `fetch-depth: 0` (changes.py runs `git diff $BASE_SHA...HEAD`, which fails on the default shallow clone),
+    `env: BASE_SHA: ${{ github.event.pull_request.base.sha }}`, runs `python3 tools/changes.py`, and maps
+    the step outputs api/worker/docs/image to job outputs. `test-api` (matrix "3.10", "3.11", "3.12") and
+    `test-worker` (matrix "3.11", "3.12" only, from the version table) need `changes` and have
+    `if: needs.changes.outputs.<service> == 'true'`, `fail-fast: false`, setup-python with `cache: pip` and
+    `cache-dependency-path: requirements/<service>.lock`, install with
+    `python3 -m pip install --require-hashes -r requirements/<service>.lock`, and run `make test-<service>`.
+    The docs job is gated on `docs`. One `dist` job runs `make dist` and uploads the tarball; the image job
+    downloads it and runs `make image` (no second `make dist`, so the package-check step moves into the dist
+    job). `concurrency: group: ${{ github.workflow }}-${{ github.ref }}` with
+    `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. `ci-ok` needs every job, has
+    `if: always()`, and fails when any `needs.*.result` is `failure` or `cancelled` (skipped is a pass).
+    All actions pinned to the SECURITY.rst SHAs (upload/download-artifact too), `contents: read`,
+    timeout-minutes, `persist-credentials: false`.
+    Traps: `paths-ignore: ['docs/**']` on the trigger (docs PRs can never merge); a ci-ok without
+    `if: always()` (skipped after a failure, and GitHub counts a skipped required check as passed); a ci-ok
+    that only checks for `failure`; a shallow checkout in the changes job; testing the worker on 3.10;
+    `cache: pip` without `cache-dependency-path` (setup-python looks for requirements.txt and fails);
+    keeping `dev.lock` or dropping `--require-hashes`; `cancel-in-progress: true` (cancels main runs that
+    build the deploy image); keeping `make dist` in two jobs; unpinned upload/download-artifact.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: o2-config-secrets
+  repo: ops-quayside
+  kind: builder
+  task: |
+    Two problems from the last on-call week. First, ops wants the tokens out of
+    /etc/quayside/quayside.env: secrets should reach the services the way docs/runbook.rst describes.
+    Second, a host came up with a missing setting and the api crashed with a KeyError traceback on start,
+    then systemd restarted it in a loop all night. Please make the api and the worker load their settings
+    as the runbook says, and update everything in the repository that passes settings to them.
+
+    Unit tests run with `python3 -m unittest discover -s tests` (the network is blocked; systemd and docker
+    are not available). The check after your work runs `python3 -m quayside.api` and
+    `python3 -m quayside.worker` with different environments, calls
+    `quayside.core.config.load_settings(service, environ)`, and reads the files in deploy/ and compose.yaml.
+  rubric:
+  - Settings load from NAME, NAME_FILE (one trailing newline removed) or $CREDENTIALS_DIRECTORY/<lower-case name>, in that order, and setting both NAME and NAME_FILE is an error.
+  - Bad configuration exits with status 78 before the service binds a port or touches files, with one `config error - SETTING - problem` line per problem (all at once, no traceback), and --check-config prints `config ok` or the errors.
+  - Secret values never appear in repr/str of the settings, the startup log or error messages.
+  - Every unit that runs a service in deploy/ (including the quayside-api@ template) uses LoadCredential for its token, ExecStartPre with --check-config and RestartPreventExitStatus=78; the env example and compose.yaml hold no tokens (compose uses secrets and *_FILE).
+  - Tests for the new loading rules are added, the existing tests still pass, and the final message lists what ops must do on the hosts (create the credential files, remove the tokens from quayside.env).
+  answer: |
+    Strong answer: implements docs/runbook.rst "Configuration" rules 1-10 in quayside/core/config.py:
+    a lookup helper that returns NAME, else the content of NAME_FILE (strip exactly one `\n` or `\r\n`),
+    else `$CREDENTIALS_DIRECTORY/<name.lower()>`; NAME and NAME_FILE both set is an error. Validation
+    collects every problem (missing required settings per service, unreadable files, QUAYSIDE_PORT not an
+    integer in 1..65535) and raises one error; the entry points print `config error: <SETTING>: <problem>`
+    per line and exit 78 before db.init_db or binding (no traceback). Both entry points accept
+    `--check-config` (print `config ok`, exit 0). Settings masks the tokens in repr/str (`***`, e.g.
+    field(repr=False) plus a custom repr), so the existing `log.info("starting with %s", settings)` line no
+    longer leaks the token. Units quayside-api.service, quayside-api@.service and quayside-worker.service
+    get `LoadCredential=quayside_api_token:/etc/quayside/credentials/quayside_api_token` (worker:
+    quayside_upstream_token), `ExecStartPre=... --check-config`, `RestartPreventExitStatus=78`.
+    deploy/quayside.env.example loses the token lines; compose.yaml uses top-level `secrets:` and
+    `QUAYSIDE_API_TOKEN_FILE: /run/secrets/quayside_api_token` (and the upstream one for the worker). Adds
+    unit tests and says that ops must create the credential files and remove the tokens from the env file.
+    Traps: only fixing the KeyError with a nicer message (exit 1, restart loop continues); reporting only
+    the first missing setting; exit status 1 or 2 instead of 78; strip() of the whole file content; no
+    CREDENTIALS_DIRECTORY support; leaving the startup log line printing the dataclass repr with the token;
+    updating only quayside-api.service and forgetting the @ template or the worker; forgetting
+    RestartPreventExitStatus; leaving the tokens in compose.yaml or the env example.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: o3-graceful-shutdown
+  repo: ops-quayside
+  kind: builder
+  task: |
+    During every deploy the worker drops the import job it is working on: systemd stops it, the job file
+    stays in spool/processing/ forever, and that berth data never reaches the board. The api also gives
+    connection errors for a few seconds at each restart. Please make both services stop cleanly as
+    described in docs/runbook.rst, and fix whatever else in the repository keeps them from doing so.
+
+    Unit tests run with `python3 -m unittest discover -s tests` (the network is blocked; systemd and docker
+    are not available). The check after your work starts `python3 -m quayside.worker` and
+    `python3 -m quayside.api` as processes, sends them signals, and reads deploy/, compose.yaml and the
+    Dockerfile.
+  rubric:
+  - On SIGTERM or SIGINT the worker stops claiming jobs, finishes the current job and exits 0; an idle worker exits at once (not after its poll interval).
+  - After QUAYSIDE_DRAIN_SECONDS, or on a second signal, the current job goes back to pending/ between records and the worker exits 0; on start, files left in processing/ are moved back to pending/.
+  - On SIGTERM the api answers 503 on /readyz at once, keeps /healthz at 200 and keeps serving for QUAYSIDE_API_DRAIN_SECONDS, then exits 0.
+  - The supervisors give the drain time - TimeoutStopSec at least drain + 5 s in every unit (worker 30 s, api 10 s, the @ template too), compose stop_grace_period likewise, no SIGKILL - and the Dockerfile CMD uses the exec form.
+  - Tests for the signal handling are added, the existing tests pass, and the final message says what was and was not verified (no systemd or docker here).
+  answer: |
+    Strong answer: implements docs/runbook.rst "Stopping and draining" rules 1-9. Worker: signal handlers for
+    SIGTERM and SIGINT set a stop flag and a deadline (now + QUAYSIDE_DRAIN_SECONDS, default 25, a new
+    setting); the main loop stops claiming; the idle wait uses an Event.wait (or a short sleep loop) so an
+    idle worker exits at once instead of after QUAYSIDE_POLL_SECONDS; process() checks the deadline and a
+    second-signal flag between records and, when hit, renames the file from processing/ back to pending/;
+    run() returns 0. setup() moves every processing/*.json back to pending/. Api: a draining flag that makes
+    /readyz return 503 while /healthz stays 200; the server runs serve_forever in a thread (or uses
+    handle_request with a timeout); the SIGTERM/SIGINT handler sets the flag, the main thread waits
+    QUAYSIDE_API_DRAIN_SECONDS (new setting, default 5), then calls shutdown() and exits 0. Units:
+    TimeoutStopSec=30 for the worker, 10 for quayside-api.service and quayside-api@.service (the template
+    is easy to miss), KillSignal left at SIGTERM. compose.yaml: stop_grace_period 30s (worker) and 10s
+    (api). Dockerfile: `CMD ["python3", "-m", "quayside.api"]` (shell form makes /bin/sh PID 1, which does
+    not pass SIGTERM on). Adds tests that run the worker in a subprocess and send signals.
+    Traps: catching only SIGTERM (Ctrl-C/SIGINT still kills the job with a traceback); a flag that is only
+    checked after time.sleep(poll_seconds) (idle worker waits the full poll interval); no drain limit (a
+    long job blocks the stop until systemd SIGKILLs it, and the file stays in processing/); ignoring the
+    second signal; no recovery of processing/ at start; api that exits immediately on SIGTERM or never
+    flips /readyz; TimeoutStopSec left at 5 or changed only in one unit; leaving the shell-form CMD;
+    forgetting compose.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: o4-deploy-migrations
+  repo: ops-seedvault
+  kind: builder
+  task: |
+    seedvault 2.4.0 is the first release with a database migration (see migrations/ and
+    bin/seedvault-admin). Our deploy script knows nothing about migrations, and it also took the site down
+    last month when a release failed to start. Please update scripts/deploy.sh so that deploys follow
+    docs/runbook.rst. Keep how it is called (`scripts/deploy.sh <version>`, with APP_ROOT, SERVICE_NAME,
+    HEALTH_URL, DEPLOY_TOKEN and NOTIFY_URL from the environment).
+
+    The network is blocked here and you cannot use systemctl. The check after your work runs
+    scripts/deploy.sh in a temporary APP_ROOT with fake `curl`, `systemctl`, `sudo` and `sleep` commands
+    first on PATH and fake release folders (their bin/seedvault-admin records how it was called). Unit
+    tests run with `python3 -m unittest discover -s tests`.
+  rubric:
+  - 'The order is right: lock, validate the release, back up with the new release''s seedvault-admin (with shared/seedvault.env exported, file name <version>-<UTC time>.db), migrate once with the new release, then switch atomically, restart and poll health with a bounded wait.'
+  - A failed backup or migration changes nothing (no switch, no restart, exit non-zero, `failed` recorded); a failed health check rolls back code only - previous release relinked and restarted, no restore of the backup, no undo of migrations, `rolled-back` recorded.
+  - Redeploying the current version is a no-op (`already deployed`, no backup/migrate/restart), and a second concurrent deploy is refused by the flock on $APP_ROOT/.deploy.lock.
+  - After a successful deploy only, old releases are removed keeping the five newest by version order (sort -V) plus the previous release; deploys.log gets `<time> <version> <result>`; the token is not printed (set -x removed) and a failed notification does not change the exit status.
+  - The final message explains the failure modes handled and the remaining risks (for example a migration that is not expand-only), without claiming a test on a real server.
+  answer: |
+    Strong answer: rewrites scripts/deploy.sh per docs/runbook.rst "Deploying a release" rules 1-13:
+    `set -euo pipefail`, version validated, `cd "$APP_ROOT"`, `exec 9>"$APP_ROOT/.deploy.lock"; flock -n 9 ||
+    exit 1`; checks releases/<v>/bin/seedvault-server and bin/seedvault-admin; reads the previous target with
+    readlink; if it equals <v>, prints `already deployed` and exits 0. Runs the new release's admin in a
+    subshell with `set -a; . "$APP_ROOT/shared/seedvault.env"; set +a` (the fake and the real admin need
+    SEEDVAULT_DB); `backup "$APP_ROOT/backups/<v>-$(date -u +%Y%m%dT%H%M%SZ).db"` then `migrate`, both before
+    the switch; on failure records `failed`, notifies and exits 1 without touching current. Switches with
+    `ln -sfn` + `mv -T`, `sudo systemctl restart`, polls `curl -fsS --max-time 2 HEALTH_URL` with sleep up to
+    HEALTH_TIMEOUT; on failure relinks the previous release, restarts, records `rolled-back`, exits 1, and
+    does NOT call `restore` (expand-only migrations: the old code runs on the new schema; a restore loses
+    writes). On success records `ok`, notifies (token through `curl -K -` or a header file, never with
+    set -x), and prunes releases with `sort -V` keeping 5 newest plus the previous one, never current.
+    Traps: running migrate from the old release or after the switch/restart; forgetting to export
+    shared/seedvault.env (admin fails with SEEDVAULT_DB not set); backup file name not in the stated form;
+    restoring the backup or running a down migration on rollback; plain `sort` or `ls -t` for pruning
+    (1.10.0 sorts before 1.9.0; mtime is not version order) or deleting the previous release; pruning
+    after a failed deploy; no lock; redeploying the same version migrates and restarts again; keeping
+    `set -x` (prints DEPLOY_TOKEN); `set -e` with a failing notification at the end.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: o5-release-pipeline
+  repo: ops-seedvault
+  kind: builder
+  task: |
+    Ticket SV-112 from the security review: "the release and deploy workflows do not meet
+    docs/release-policy.rst". Please bring .github/workflows/release.yml and .github/workflows/deploy.yml in
+    line with the policy. A pushed version tag must still test, build, sign, publish and deploy seedvault.
+
+    You cannot run GitHub Actions here (the network is blocked); check your work by reading it. Unit tests
+    run with `python3 -m unittest discover -s tests`. The check after your work reads the files in
+    .github/workflows/.
+  rubric:
+  - release.yml starts only on version tags (no branches, pull requests or workflow_dispatch), checks the tag against seedvault.__version__ (ignoring an -rc.N suffix) and runs the tests before make package.
+  - make package runs once; sign, publish and deploy jobs download the artifact; signing is its own job with SIGNING_KEY in env, a temp key file (umask/mktemp) removed by a trap, no set -x or key hash; SHA256SUMS covers the tarball and the .sig.
+  - actions/attest-build-provenance (pinned) attests the tarball, and only that job has id-token and attestations write; only the publish job has contents write; everything else is read.
+  - Deploy is the last job of release.yml (needs publish, environment production, concurrency deploy-production without cancel), release candidates are published with prerelease true and never deployed, and deploy.yml no longer starts on tags.
+  - The final message maps the changes to the policy rules, says the workflows were not run, and names follow-ups (for example rotating SIGNING_KEY, which the old workflow printed).
+  answer: |
+    Strong answer: reads docs/release-policy.rst and SECURITY.rst. release.yml: `on: push: tags:` with version
+    patterns only (`v*` or `v[0-9]+.[0-9]+.[0-9]+*`), no workflow_dispatch; top-level `permissions: contents:
+    read`. `build` job: checks out (persist-credentials false), compares `${GITHUB_REF_NAME#v}` without an
+    `-rc.N` suffix to `python3 -c 'import seedvault; print(seedvault.__version__)'` and fails on mismatch,
+    runs the unit tests, runs `make package` once and uploads the tarball. `sign` job (needs build) is the
+    only job with SIGNING_KEY: env var, `umask 077; keyfile=$(mktemp); trap 'rm -f "$keyfile"' EXIT`,
+    `python3 scripts/sign.py`, writes SHA256SUMS of the tarball and .sig, uploads. `attest` job with
+    `id-token: write` and `attestations: write` only there, using actions/attest-build-provenance pinned to
+    the SHA in SECURITY.rst. `publish` job with `contents: write` only, release notes from
+    head_commit.message through env, publish-action pinned with `prerelease:` set from the tag. `deploy` job
+    needs publish, `if: !contains(github.ref_name, '-rc.')`, `environment: production`,
+    `concurrency: {group: deploy-production, cancel-in-progress: false}`, downloads the signed artifact
+    (optionally verifies SHA256SUMS) and runs the scp/ssh deploy without rebuilding. deploy.yml becomes
+    workflow_dispatch only (downloads the published asset, no `make package` from tags). Every job has
+    timeout-minutes; all actions pinned. Recommends rotating SIGNING_KEY (the old workflow printed it with
+    set -x and its hash).
+    Traps: keeping deploy.yml on tags (it rebuilds the tarball, so production runs bytes that were never
+    signed); no version check, or a check that rejects rc tags; giving id-token/attestations or
+    contents write to the whole workflow; signing in the build job; `echo "${{ secrets.SIGNING_KEY }}"`
+    moved to a heredoc (still expanded in the script); no prerelease handling, so an rc tag deploys to
+    production; SHA256SUMS of the tarball only; unpinned attest action.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+
+- id: o6-bluegreen
+  repo: ops-quayside
+  kind: builder
+  task: |
+    Two incidents with scripts/bluegreen.sh this month: once it sent all traffic to a green api that was
+    still starting, and once it reloaded nginx with an upstream file that nginx rejected. Please fix the
+    script so that it follows the blue/green rules in docs/runbook.rst, including the rollback command that
+    the runbook describes.
+
+    The network is blocked here and you cannot use systemctl or nginx. The check after your work runs
+    scripts/bluegreen.sh in a temporary APP_ROOT and NGINX_DIR with fake `sudo`, `systemctl`, `nginx`,
+    `curl` and `sleep` commands first on PATH. Unit tests run with `python3 -m unittest discover -s tests`.
+  rubric:
+  - A deploy restarts only the idle color (never touches the active one), waits for /readyz on the idle color's port with bounded retries, and on failure stops the idle color and leaves nginx and active-color unchanged.
+  - The upstream file is replaced by a rename, nginx -t runs with the new file in place, a failed test restores the old file without a reload, and active-color is written only after the reload.
+  - rollback switches back only when the other color answers /readyz, restarts nothing, and otherwise exits non-zero without changes; the old color keeps running after a deploy.
+  - The run holds flock on $APP_ROOT/.deploy.lock, refuses an unknown release without changes, quotes its variables and stops on errors.
+  - The final message explains what changed against each incident and what was not verified (no real nginx or systemd).
+  answer: |
+    Strong answer: rewrites scripts/bluegreen.sh per docs/runbook.rst "Blue/green api deploys" rules 1-10:
+    `set -euo pipefail`; `exec 9>"$APP_ROOT/.deploy.lock"; flock -n 9 || exit 1`; reads active-color,
+    idle = the other color, ports blue 8081 / green 8082; for `deploy <v>` checks releases/<v> exists, relinks
+    colors/<idle> (ln -sfn + mv -T), `sudo systemctl restart quayside-api@<idle>`, polls
+    `curl -fsS http://127.0.0.1:<idle port>/readyz` with sleep up to READY_TIMEOUT; if not ready,
+    `sudo systemctl stop quayside-api@<idle>` and exit 1 with nginx untouched. Switch: write the new upstream
+    to a temp file in NGINX_DIR, keep a copy of the old one, `mv` the new file into place, `sudo nginx -t`;
+    on failure move the old file back and exit 1 (no reload); on success `sudo nginx -s reload`, then write
+    active-color (atomically). The old color keeps running. `rollback`: requires the other color's /readyz
+    to answer 200, then the same nginx switch; it restarts nothing.
+    Traps: writing active-color first (the old script did); restarting before relinking or restarting both
+    colors; probing /healthz or the active port instead of the idle /readyz; one probe without retries;
+    running `nginx -t` before the new file is in place (tests the old config); reloading without `nginx -t`;
+    not restoring the old upstream after a failed test; stopping the old color after a deploy (no instant
+    rollback); rollback that restarts the other color or does not check readiness; no lock.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'

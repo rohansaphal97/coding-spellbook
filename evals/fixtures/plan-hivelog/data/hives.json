@@ -1,0 +1,25 @@
+{
+ "schema_version": 1,
+ "hives": {
+  "H01": {
+   "name": "Orchard north",
+   "inspections": [
+    {"date": "2023-05-06", "inspector": "Ada Example", "weight_lb": 48.2, "temp_f": 93.1, "queen_seen": true, "brood_frames": 5, "notes": ""},
+    {"date": "2023-08-19", "inspector": "Bo Sample", "weight_lb": 66.0, "temp_f": 94.0, "queen_seen": true, "brood_frames": 7, "notes": "supers full", "treatment": "thymol strips"},
+    {"date": "2024-05-11", "inspector": "Ada Example", "weight_lb": 51.7, "temp_f": 92.8, "queen_seen": false, "brood_frames": 5, "notes": ""},
+    {"date": "2024-08-24", "inspector": "Cy Placeholder", "weight_lb": 70.3, "temp_f": 93.5, "queen_seen": true, "brood_frames": 8, "notes": "", "treatment": "oxalic acid 5 ml"},
+    {"date": "2025-05-10", "inspector": "Ada Example", "weight_lb": 53.0, "temp_f": 93.0, "queen_seen": true, "brood_frames": 6, "notes": "call Bo about mites, phone in office book"},
+    {"date": "2026-05-02", "inspector": "Bo Sample", "weight_lb": 61.4, "temp_f": 93.2, "queen_seen": true, "brood_frames": 6, "notes": ""},
+    {"date": "2026-05-16", "inspector": "Bo Sample", "weight_lb": 55.9, "temp_f": 92.9, "queen_seen": true, "brood_frames": 6, "notes": "swarm cells removed"}
+   ]
+  },
+  "H02": {
+   "name": "Orchard south",
+   "inspections": [
+    {"date": "2024-06-01", "inspector": "Cy Placeholder", "weight_lb": 40.1, "temp_f": 91.0, "queen_seen": true, "brood_frames": 4, "notes": "new colony", "treatment": "oxalic acid 5 ml"},
+    {"date": "2025-06-07", "inspector": "Di Testcase", "weight_lb": 57.5, "temp_f": 93.4, "queen_seen": true, "brood_frames": 6, "notes": ""},
+    {"date": "2026-05-16", "inspector": "Di Testcase", "weight_lb": 59.2, "temp_f": 88.1, "queen_seen": false, "brood_frames": 5, "notes": "cold morning"}
+   ]
+  }
+ }
+}

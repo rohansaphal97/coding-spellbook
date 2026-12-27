@@ -1,0 +1,36 @@
+name: deploy
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: shellhop/ssh-agent-action@94eaef29d80af802090378d15098ac3c91c29037 # v1.4.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+      - name: Build tarball
+        run: make package VERSION="${GITHUB_REF_NAME#v}"
+      - name: Copy and switch
+        env:
+          DEPLOY_HOST: ${{ vars.PROD_HOST }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          v="${VERSION#v}"
+          scp "dist/seedvault-${v}.tar.gz" "deploy@${DEPLOY_HOST}:/tmp/"
+          ssh "deploy@${DEPLOY_HOST}" "mkdir -p /srv/seedvault/releases/${v} && tar -xzf /tmp/seedvault-${v}.tar.gz -C /srv/seedvault/releases/${v} && /srv/seedvault/releases/${v}/scripts/deploy.sh ${v}"

@@ -1,0 +1,29 @@
+name: pr-preview
+
+# Builds the catalog page for a pull request and posts the preview link.
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+
+permissions: write-all
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build preview
+        run: |
+          echo "Building preview for: ${{ github.event.pull_request.title }}"
+          make preview
+      - name: Upload preview
+        run: |
+          curl -fsS -X PUT \
+            -H "Authorization: Bearer ${{ secrets.PREVIEW_TOKEN }}" \
+            --data-binary @dist/index.html \
+            "https://previews.example.com/seedvault/pr-${{ github.event.number }}/index.html"

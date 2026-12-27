@@ -1,0 +1,14 @@
+# Arms of the debugging eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: addy-debug
+  catalog_id: addyosmani-agent-skills:skill:debugging-and-error-recovery
+  files:
+  - addyosmani-agent-skills:skills/debugging-and-error-recovery/SKILL.md
+- id: pstack-debug
+  catalog_id: cursor-pstack:skill:principle-fix-root-causes
+  files:
+  - cursor-pstack:pstack/skills/principle-fix-root-causes/SKILL.md
+  - cursor-pstack:pstack/skills/principle-attack-the-premise/SKILL.md

@@ -1,0 +1,31 @@
+# Local stack that mirrors production: the api, the worker and a shared data volume.
+# Start it with `make dist image && docker compose up`.
+services:
+  api:
+    image: quayside:${VERSION:-dev}
+    environment:
+      QUAYSIDE_DB_PATH: /data/quayside.db
+      QUAYSIDE_HOST: 0.0.0.0
+      QUAYSIDE_PORT: "8080"
+      QUAYSIDE_API_TOKEN: dev-token-not-a-secret
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  worker:
+    image: quayside:${VERSION:-dev}
+    command: ["python3", "-m", "quayside.worker"]
+    environment:
+      QUAYSIDE_DB_PATH: /data/quayside.db
+      QUAYSIDE_SPOOL_DIR: /data/spool
+      QUAYSIDE_UPSTREAM_TOKEN: dev-upstream-not-a-secret
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  data:

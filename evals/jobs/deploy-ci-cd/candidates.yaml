@@ -1,0 +1,21 @@
+# Arms of the deploy-ci-cd eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: ecc-deploy
+  catalog_id: everything-claude-code:skill:deployment-patterns
+  files:
+  - everything-claude-code:skills/deployment-patterns/SKILL.md
+  - everything-claude-code:skills/docker-patterns/SKILL.md
+- id: addy-cicd-ship
+  catalog_id: addyosmani-agent-skills:skill:ci-cd-and-automation
+  files:
+  - addyosmani-agent-skills:skills/ci-cd-and-automation/SKILL.md
+  - addyosmani-agent-skills:skills/shipping-and-launch/SKILL.md
+- id: addy-cicd-ship-obs
+  catalog_id: addyosmani-agent-skills:skill:ci-cd-and-automation
+  files:
+  - addyosmani-agent-skills:skills/ci-cd-and-automation/SKILL.md
+  - addyosmani-agent-skills:skills/shipping-and-launch/SKILL.md
+  - addyosmani-agent-skills:skills/observability-and-instrumentation/SKILL.md

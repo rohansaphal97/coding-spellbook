@@ -1,0 +1,18 @@
+# Arms of the api-design eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: ecc-api
+  catalog_id: everything-claude-code:skill:api-design
+  files:
+  - everything-claude-code:skills/api-design/SKILL.md
+  - everything-claude-code:skills/backend-patterns/SKILL.md
+- id: addy-api
+  catalog_id: addyosmani-agent-skills:skill:api-and-interface-design
+  files:
+  - addyosmani-agent-skills:skills/api-and-interface-design/SKILL.md
+- id: pstack-api
+  catalog_id: cursor-pstack:skill:principle-boundary-discipline
+  files:
+  - cursor-pstack:pstack/skills/principle-boundary-discipline/SKILL.md

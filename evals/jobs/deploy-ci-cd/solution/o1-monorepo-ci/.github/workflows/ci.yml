@@ -1,0 +1,144 @@
+name: ci
+
+# Path filtering happens in the `changes` job, not on the triggers, so `ci-ok` (the only
+# required check) reports on every pull request (docs/ci-policy.rst rules 1-3).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Cancel older runs of a pull request; never cancel runs on main (rule 8).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.paths.outputs.api }}
+      worker: ${{ steps.paths.outputs.worker }}
+      docs: ${{ steps.paths.outputs.docs }}
+      image: ${{ steps.paths.outputs.image }}
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          fetch-depth: 0  # changes.py diffs BASE_SHA...HEAD
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 tools/changes.py
+
+  test-api:
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements/api.lock
+      - run: python3 -m pip install --require-hashes -r requirements/api.lock
+      - run: make test-api
+
+  test-worker:
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements/worker.lock
+      - run: python3 -m pip install --require-hashes -r requirements/worker.lock
+      - run: make test-worker
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make docs
+
+  dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ce332c7f8ac47c5b2e156e945ec4adcac92899f5 # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: make dist
+      - name: The tarball holds both services
+        run: |
+          tar -tzf dist/quayside-*.tar.gz > contents
+          grep -q '^quayside/api/app.py$' contents
+          grep -q '^quayside/worker/worker.py$' contents
+      - uses: actions/upload-artifact@4a843abdc0abdbdc5b5d093d6114abdf5fc3f52d # v4.4.3
+        with:
+          name: dist
+          path: dist/
+
+  image:
+    needs: [changes, dist, test-api, test-worker]
+    if: needs.changes.outputs.image == 'true' && !cancelled() && !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fa45a1fb0fc258ccdde96f232a04b66d3ffd76da # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@a26faa0286724051474de7143940c80056e8de4f # v4.1.8
+        with:
+          name: dist
+          path: dist/
+      - run: make image
+
+  ci-ok:
+    needs: [changes, test-api, test-worker, docs, dist, image]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a needed job failed or was cancelled (skipped is fine)
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" = failure ] || [ "$r" = cancelled ]; then
+              exit 1
+            fi
+          done

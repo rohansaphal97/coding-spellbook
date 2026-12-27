@@ -1,0 +1,17 @@
+[Unit]
+Description=quayside spool worker
+After=network.target
+
+[Service]
+User=quayside
+WorkingDirectory=/srv/quayside/current
+EnvironmentFile=/etc/quayside/quayside.env
+ExecStartPre=/usr/bin/python3 -m quayside.worker --check-config
+ExecStart=/usr/bin/python3 -m quayside.worker
+LoadCredential=quayside_upstream_token:/etc/quayside/credentials/quayside_upstream_token
+Restart=on-failure
+RestartPreventExitStatus=78
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

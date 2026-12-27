@@ -1,0 +1,14 @@
+[Unit]
+Description=quayside api (single instance, used by hosts without blue/green)
+After=network.target
+
+[Service]
+User=quayside
+WorkingDirectory=/srv/quayside/current
+EnvironmentFile=/etc/quayside/quayside.env
+ExecStart=/usr/bin/python3 -m quayside.api
+Restart=on-failure
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
