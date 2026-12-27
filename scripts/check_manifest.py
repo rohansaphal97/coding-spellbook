@@ -7,6 +7,7 @@
   rows may be pending)
 - every executable has review "include" or "exclude" (never "pending"), lies inside the item's upstream
   folder, and an excluded one is also in exclude_files
+- every executable file in the built plugin folders has an "include" review in its item
 Usage: python3 scripts/check_manifest.py   (exit 1 on any problem)
 """
 
@@ -22,6 +23,32 @@ KINDS = {"skill", "agent", "command", "hooks", "hook", "script", "rules"}
 BUILDS = {"copy", "persona", "hooks", "hand"}
 STATUS = {"adopted", "provisional", "part", "derived", "own"}
 REQUIRED = ("id", "source", "kind", "dest", "job", "status", "changed", "reason")
+PLUGIN_DIRS = ("skills", "agents", "commands", "hooks", "scripts/hooks", "scripts/lib", "rules")
+SCRIPT_SUFFIXES = {".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".pl"}
+
+
+def unreviewed_executables(items: list[dict], root: Path) -> list[str]:
+    """Built files that can run (script suffix or exec bit) and have no "include" review in their item."""
+    included = set()
+    for it in items:
+        ups, dest = it.get("upstream"), it.get("dest") or ""
+        for ex in it.get("executables", []):
+            if ex.get("review") != "include":
+                continue
+            path = ex.get("path", "")
+            if isinstance(ups, str) and path.startswith(ups):
+                path = dest + path[len(ups):]
+            included.add(path)
+    out = []
+    for d in PLUGIN_DIRS:
+        for f in sorted((root / d).rglob("*")) if (root / d).is_dir() else []:
+            if not f.is_file() or "__pycache__" in f.parts:
+                continue
+            if f.suffix in SCRIPT_SUFFIXES or f.stat().st_mode & 0o111:
+                rel = f.relative_to(root).as_posix()
+                if rel not in included:
+                    out.append(f"{rel}: executable without an include review in the manifest")
+    return out
 
 
 def problems() -> list[str]:
@@ -76,7 +103,7 @@ def problems() -> list[str]:
                 out.append(f"{name}: {ex.get('path')} not reviewed")
             if not ex.get("note"):
                 out.append(f"{name}: {ex.get('path')} review has no note")
-    return out
+    return out + unreviewed_executables(items, REPO)
 
 
 def main() -> int:

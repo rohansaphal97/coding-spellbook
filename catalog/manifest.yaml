@@ -36,7 +36,7 @@ items:
   changed: false
   reason: Kept from the ECC plugin.
 - id: ecc:skill:continuous-learning
-  source: everything-claude-code
+  source: ecc-hooks
   kind: skill
   upstream: skills/continuous-learning/
   dest: skills/continuous-learning/
@@ -74,7 +74,7 @@ items:
   job: deploy-ci-cd
   status: adopted
   changed: false
-  reason: 'Deploy-ci-cd pick by the tie rule: all candidates tied, fewest tokens. No candidate beat the no-skill baseline, and each had one harmful run. See evals/results/deploy-ci-cd/summary.md.'
+  reason: 'Deploy-ci-cd pick by the tie rule: all candidates tied, fewest tokens. No candidate beat the no-skill baseline; the two Addy candidates each had one harmful run. See evals/results/deploy-ci-cd/summary.md.'
 - id: ecc:skill:docker-patterns
   source: everything-claude-code
   kind: skill
@@ -146,7 +146,7 @@ items:
   job: test-driven-development
   status: part
   changed: false
-  reason: 'Needed by the python-review command. Lost the test-driven-development eval (tie, more tokens).'
+  reason: 'Needed by the python-review command. Lost the test-driven-development eval (scored lower than the baseline and the pick).'
 - id: ecc:skill:regex-vs-llm-structured-text
   source: everything-claude-code
   kind: skill
@@ -184,22 +184,21 @@ items:
   changed: false
   reason: Kept from the ECC plugin.
 - id: ecc:skill:strategic-compact
-  source: everything-claude-code
+  source: ecc-hooks
   kind: skill
   upstream: skills/strategic-compact/
   dest: skills/strategic-compact/
   job: context-compaction
   status: adopted
   changed: true
-  reason: Kept from the ECC plugin.
+  change_reason: suggest-compact.sh is left out (see executables).
+  reason: Kept from the ECC plugin. Pinned with the hook bundle (ecc-hooks), so the text matches the shipped suggest-compact.js.
   executables:
   - path: skills/strategic-compact/suggest-compact.sh
     review: exclude
     note: 'Reads a predictable /tmp file into bash arithmetic: another local user can run code. The .js hook replaces it.'
   exclude_files:
   - skills/strategic-compact/suggest-compact.sh
-  change_reason: suggest-compact.sh left out (the script review found code execution through a predictable temp file); the
-    hook uses scripts/hooks/suggest-compact.js instead.
 - id: ecc:skill:tdd-workflow
   source: everything-claude-code
   kind: skill
@@ -208,7 +207,7 @@ items:
   job: test-driven-development
   status: part
   changed: false
-  reason: 'Needed by tdd-guide. Lost the test-driven-development eval (tie, more tokens).'
+  reason: 'Needed by tdd-guide. Lost the test-driven-development eval (scored lower than the baseline and the pick).'
 - id: ecc:agent:architect
   source: everything-claude-code
   kind: agent
@@ -269,9 +268,9 @@ items:
   upstream: agents/planner.md
   dest: agents/planner.md
   job: implementation-planning
-  status: part
+  status: adopted
   changed: false
-  reason: 'Needed by the orchestrate and plan commands. Tied in the implementation-planning eval; the pick is pstack:skill:architect (fewest tokens).'
+  reason: 'Implementation-planning pick by the tie rule: tied with the other candidates, fewest tokens. It had one harmful run, and pstack architect had the best mean score. See evals/results/implementation-planning/summary.md. Note: it mentions ECC commands that the plugin does not ship.'
 - id: ecc:agent:python-reviewer
   source: everything-claude-code
   kind: agent
@@ -307,7 +306,7 @@ items:
   job: test-driven-development
   status: part
   changed: false
-  reason: 'Needed by the orchestrate command and build-error-resolver.'
+  reason: 'Needed by build-error-resolver.'
 - id: ecc:command:build-fix
   source: everything-claude-code
   kind: command
@@ -326,24 +325,6 @@ items:
   status: adopted
   changed: false
   reason: Kept from the ECC plugin.
-- id: ecc:command:e2e
-  source: everything-claude-code
-  kind: command
-  upstream: commands/e2e.md
-  dest: commands/e2e.md
-  job: end-to-end-testing
-  status: adopted
-  changed: false
-  reason: Kept from the ECC plugin.
-- id: ecc:command:eval
-  source: everything-claude-code
-  kind: command
-  upstream: commands/eval.md
-  dest: commands/eval.md
-  job: llm-evals
-  status: adopted
-  changed: false
-  reason: Kept from the ECC plugin.
 - id: ecc:command:learn
   source: everything-claude-code
   kind: command
@@ -353,24 +334,15 @@ items:
   status: adopted
   changed: false
   reason: Kept from the ECC plugin.
-- id: ecc:command:orchestrate
-  source: everything-claude-code
-  kind: command
-  upstream: commands/orchestrate.md
-  dest: commands/orchestrate.md
-  job: multi-agent-workflow
-  status: adopted
-  changed: false
-  reason: Kept from the ECC plugin.
 - id: ecc:command:plan
   source: everything-claude-code
   kind: command
   upstream: commands/plan.md
   dest: commands/plan.md
   job: implementation-planning
-  status: part
+  status: adopted
   changed: false
-  reason: 'Starts the planner agent. The implementation-planning pick is pstack:skill:architect.'
+  reason: 'Part of the implementation-planning pick, with the planner agent (the eval arm used both). Note: it mentions ECC commands that the plugin does not ship (for example /plan-canvas and /multi-plan).'
 - id: ecc:command:python-review
   source: everything-claude-code
   kind: command
@@ -427,7 +399,7 @@ items:
   changed: false
   reason: Kept from the ECC plugin.
 - id: ecc:hooks
-  source: everything-claude-code
+  source: ecc-hooks
   kind: hooks
   upstream: hooks/hooks.json
   dest: hooks/hooks.json
@@ -455,7 +427,7 @@ items:
   - event: SessionEnd
     description: Evaluate session for extractable patterns
 - id: ecc:script:suggest-compact
-  source: everything-claude-code
+  source: ecc-hooks
   kind: script
   upstream: scripts/hooks/suggest-compact.js
   dest: scripts/hooks/suggest-compact.js
@@ -468,7 +440,7 @@ items:
     review: include
     note: Counts tool calls in a temp file and suggests /compact. No network.
 - id: ecc:script:post-edit-console-warn
-  source: everything-claude-code
+  source: ecc-hooks
   kind: script
   upstream: scripts/hooks/post-edit-console-warn.js
   dest: scripts/hooks/post-edit-console-warn.js
@@ -481,7 +453,7 @@ items:
     review: include
     note: 'Read-only: warns about console.log in the edited file.'
 - id: ecc:script:check-console-log
-  source: everything-claude-code
+  source: ecc-hooks
   kind: script
   upstream: scripts/hooks/check-console-log.js
   dest: scripts/hooks/check-console-log.js
@@ -494,7 +466,7 @@ items:
     review: include
     note: Runs fixed git commands and warns about console.log in modified files.
 - id: ecc:script:evaluate-session
-  source: everything-claude-code
+  source: ecc-hooks
   kind: script
   upstream: scripts/hooks/evaluate-session.js
   dest: scripts/hooks/evaluate-session.js
@@ -507,7 +479,7 @@ items:
     review: include
     note: Node version of the session counter; reads the transcript and skills/continuous-learning/config.json.
 - id: ecc:script:lib-utils
-  source: everything-claude-code
+  source: ecc-hooks
   kind: script
   upstream: scripts/lib/utils.js
   dest: scripts/lib/utils.js
@@ -675,7 +647,7 @@ items:
   job: test-driven-development
   status: adopted
   changed: false
-  reason: 'Test-driven-development pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/test-driven-development/summary.md. Note: it is a bug-fix TDD skill that runs only when called; the "/tdd" hints in the plan, e2e and python-review commands now open it, not the ECC tdd command.'
+  reason: 'Test-driven-development pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/test-driven-development/summary.md. Note: it is a bug-fix TDD skill that runs only when called.'
 - id: pstack:skill:principle-boundary-discipline
   source: cursor-pstack
   kind: skill
@@ -685,24 +657,6 @@ items:
   status: adopted
   changed: false
   reason: 'API-design pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/api-design/summary.md.'
-- id: pstack:skill:architect
-  source: cursor-pstack
-  kind: skill
-  upstream: skills/architect/
-  dest: skills/architect/
-  job: implementation-planning
-  status: adopted
-  changed: false
-  reason: 'Implementation-planning pick by the tie rule: tied with the other candidates, fewest tokens; better than the no-skill baseline (95% interval above 0). See evals/results/implementation-planning/summary.md. Note: it mentions an arena skill that the plugin does not ship.'
-- id: pstack:skill:figure-it-out
-  source: cursor-pstack
-  kind: skill
-  upstream: skills/figure-it-out/
-  dest: skills/figure-it-out/
-  job: implementation-planning
-  status: adopted
-  changed: false
-  reason: 'Part of the implementation-planning pick, with architect (the eval arm used both). Note: it names pstack skills that the plugin does not ship (poteto-mode, arena, foundational-thinking and the principle skills); rules/principles.md holds the principles as rules.'
 - id: pstack:skill:how
   source: cursor-pstack
   kind: skill

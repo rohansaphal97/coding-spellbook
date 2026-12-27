@@ -1,7 +1,15 @@
 # Upstream sources, pinned to one commit each. Only public sources with an MIT license.
 sources:
   everything-claude-code:
-    url: https://github.com/affaan-m/everything-claude-code
+    url: https://github.com/affaan-m/ECC
+    commit: 88e768f5966094ce7ee163d205ce61c0a566ae31
+    license: MIT
+    license_file: LICENSE
+    root: ''
+  ecc-hooks:
+    # The same repo at an older commit, for the hook bundle only (hooks.json and 5 scripts). Upstream later
+    # replaced these hooks with a large dispatcher runtime that is not reviewed for this plugin.
+    url: https://github.com/affaan-m/ECC
     commit: 6f94c2e28fe55a1c7f56a980ea9b76a1cbdd121b
     license: MIT
     license_file: LICENSE
