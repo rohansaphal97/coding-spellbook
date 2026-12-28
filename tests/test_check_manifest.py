@@ -26,6 +26,10 @@ class UnreviewedExecutablesTest(unittest.TestCase):
         out = self.run_check([SKILL], ["skills/s/SKILL.md", "skills/s/run.sh"])
         self.assertEqual(out, ["skills/s/run.sh: executable without an include review in the manifest"])
 
+    def test_tsx_and_jsx_count_as_executables(self) -> None:
+        out = self.run_check([SKILL], ["skills/s/band.tsx", "skills/s/view.jsx"])
+        self.assertEqual(len(out), 2, out)
+
     def test_included_script_passes(self) -> None:
         item = {**SKILL, "executables": [{"path": "skills/s/run.sh", "review": "include", "note": "ok"}]}
         self.assertEqual(self.run_check([item], ["skills/s/run.sh"]), [])

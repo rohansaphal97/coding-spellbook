@@ -24,7 +24,7 @@ BUILDS = {"copy", "persona", "hooks", "hand"}
 STATUS = {"adopted", "provisional", "part", "derived", "own"}
 REQUIRED = ("id", "source", "kind", "dest", "job", "status", "changed", "reason")
 PLUGIN_DIRS = ("skills", "agents", "commands", "hooks", "scripts/hooks", "scripts/lib", "rules")
-SCRIPT_SUFFIXES = {".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".pl"}
+SCRIPT_SUFFIXES = {".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".rb", ".pl"}
 
 
 def unreviewed_executables(items: list[dict], root: Path) -> list[str]:
