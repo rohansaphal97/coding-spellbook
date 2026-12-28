@@ -5,6 +5,8 @@
 - The tie rule has a first step: a candidate with a harmful run loses a tie. No pick changed. `pick()` in
   `evals/stats.py` applies the rule, and each job summary prints the pick and the deciding step.
 - The manifest check also flags unreviewed `.tsx` and `.jsx` files.
+- New source: ponytail (MIT), pinned at c018488. Added `ponytail-debt` (read-only list of deferred
+  shortcuts). The ponytail hooks and status panel are not included.
 
 ## 1.1.0 (2026-12-28)
 

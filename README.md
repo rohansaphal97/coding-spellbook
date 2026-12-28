@@ -18,7 +18,7 @@ The third line installs the rules (see [Rules](#rules)). Start a new Claude Code
 
 | Part | Count | Where |
 |---|--:|---|
-| Skills | 46 | `skills/` |
+| Skills | 47 | `skills/` |
 | Slash commands | 11 | `commands/` |
 | Agents | 25 (12 of them team personas) | `agents/` |
 | Hooks | 7 (the verify gate, plus small reminders and warnings from everything-claude-code) | `hooks/hooks.json` |
@@ -32,10 +32,15 @@ The items come from these sources, each copied from a pinned commit:
 | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | MIT |
 | [cursor/plugins](https://github.com/cursor/plugins) (pstack) | MIT |
 | [shadcn/improve](https://github.com/shadcn/improve) | MIT |
+| [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | MIT |
 
 `catalog/manifest.yaml` lists every file with its source, commit, path, license and status. The ECC hooks and
 their 5 scripts, and the two skills that describe them (strategic-compact, continuous-learning), stay at an older ECC commit (`ecc-hooks` in `catalog/sources.yaml`): upstream later replaced them
 with a much larger hook runtime that this project has not reviewed.
+
+From ponytail, only text skills are used. Its hooks, its status panel ("band") and their scripts are not
+included: they write into `~/.claude/` and `~/.config/ponytail/`, can start a background import and can send data
+to a webhook, and this project has not reviewed them.
 
 Some copied items mention other commands or skills from their source repo that the plugin does not include
 (for example `/plan-canvas` in the plan command, and `/eval` in the eval-harness skill). The files stay byte-identical to upstream, so these mentions

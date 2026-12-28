@@ -742,6 +742,15 @@ items:
   status: adopted
   changed: false
   reason: Read-only codebase audit that writes plans for other agents.
+- id: ponytail:skill:ponytail-debt
+  source: ponytail
+  kind: skill
+  upstream: skills/ponytail-debt/
+  dest: skills/ponytail-debt/
+  job: shortcut-debt-ledger
+  status: adopted
+  changed: false
+  reason: 'Read-only list of deferred shortcuts, from `shortcut:` comments or a marker word that you name (for example TODO). No other item does this job, so it has no eval. It only reads and reports; it writes a file only if you ask.'
 - id: persona:product-manager
   source: addyosmani-agent-skills
   kind: agent
