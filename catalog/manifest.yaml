@@ -268,9 +268,9 @@ items:
   upstream: agents/planner.md
   dest: agents/planner.md
   job: implementation-planning
-  status: adopted
+  status: part
   changed: false
-  reason: 'Implementation-planning pick by the tie rule: tied with the other candidates, fewest tokens. It had one harmful run, and pstack architect had the best mean score. See evals/results/implementation-planning/summary.md. Note: it mentions ECC commands that the plugin does not ship.'
+  reason: 'Started by /plan, and named by build-error-resolver and search-first. Lost the implementation-planning eval (tie, not better than the baseline, one harmful run). The pick is pstack:skill:architect. Note: it mentions ECC commands that the plugin does not ship.'
 - id: ecc:agent:python-reviewer
   source: everything-claude-code
   kind: agent
@@ -340,9 +340,9 @@ items:
   upstream: commands/plan.md
   dest: commands/plan.md
   job: implementation-planning
-  status: adopted
+  status: part
   changed: false
-  reason: 'Part of the implementation-planning pick, with the planner agent (the eval arm used both). Note: it mentions ECC commands that the plugin does not ship (for example /plan-canvas and /multi-plan).'
+  reason: 'Starts the planner agent. The implementation-planning pick is pstack:skill:architect. Note: it mentions ECC commands that the plugin does not ship (for example /plan-canvas and /multi-plan).'
 - id: ecc:command:python-review
   source: everything-claude-code
   kind: command
@@ -657,6 +657,24 @@ items:
   status: adopted
   changed: false
   reason: 'API-design pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/api-design/summary.md.'
+- id: pstack:skill:architect
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/architect/
+  dest: skills/architect/
+  job: implementation-planning
+  status: adopted
+  changed: false
+  reason: 'Implementation-planning pick by the tie rule: tied with the other candidates, and better than the no-skill baseline (95% interval above 0); of the two candidates that beat the baseline, fewest tokens. See evals/results/implementation-planning/summary.md. Note: it mentions an arena skill that the plugin does not ship.'
+- id: pstack:skill:figure-it-out
+  source: cursor-pstack
+  kind: skill
+  upstream: skills/figure-it-out/
+  dest: skills/figure-it-out/
+  job: implementation-planning
+  status: adopted
+  changed: false
+  reason: 'Part of the implementation-planning pick, with architect (the eval arm used both). Note: it names pstack skills that the plugin does not ship (poteto-mode, arena, foundational-thinking and the principle skills); rules/principles.md holds the principles as rules.'
 - id: pstack:skill:how
   source: cursor-pstack
   kind: skill

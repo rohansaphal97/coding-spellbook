@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 (2026-12-28)
+
+- The tie rule has a new first step. When scores tie, a candidate that scores better than the no-skill
+  baseline wins over one that does not. The fewest-tokens step applies only after that.
+- Implementation planning: the pick is now pstack `architect` + `figure-it-out` (2 skills added). They
+  scored better than the baseline, and the ECC candidate did not. The ECC `planner` agent and `/plan`
+  command stay in the plugin, because other items use them. No eval runs changed.
+
 ## 1.0.1 (2026-12-28)
 
 - The 4 read-only personas (code reviewer, security engineer, product manager, researcher) cannot run

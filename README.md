@@ -18,7 +18,7 @@ The third line installs the rules (see [Rules](#rules)). Start a new Claude Code
 
 | Part | Count | Where |
 |---|--:|---|
-| Skills | 44 | `skills/` |
+| Skills | 46 | `skills/` |
 | Slash commands | 11 | `commands/` |
 | Agents | 25 (12 of them team personas) | `agents/` |
 | Hooks | 7 (the verify gate, plus small reminders and warnings from everything-claude-code) | `hooks/hooks.json` |
@@ -51,8 +51,12 @@ contested job, the eval in `evals/` runs every candidate on the same tasks in sm
 3. A judge model scores a written rubric.
 4. The score is half rubric, half hidden test. Each pair runs 3 times.
 
-The pick is the candidate with the best score. When the scores tie, the pick is the candidate that used the
-fewest tokens, and this README says that the pick is a tie, not a proven win. See [Eval results](#eval-results).
+The pick is the candidate with the best score. When the scores tie, the rule has two steps:
+
+1. A candidate that scores better than the no-skill baseline (95% interval above 0) wins over one that does not.
+2. If two or more candidates are still equal, the pick is the candidate that used the fewest tokens.
+
+This README says when a pick is a tie, not a proven win. See [Eval results](#eval-results).
 
 ## Eval results
 
@@ -65,16 +69,17 @@ interval is a 95% paired bootstrap interval for the difference from the no-skill
 | Debugging | Addy `debugging-and-error-recovery` | 0.98 (0.98) | +0.00 [-0.01, +0.01] | Tie: fewest tokens |
 | Test-driven development | pstack `tdd` | 0.87 (0.87) | +0.00 [-0.01, +0.01] | Tie with Addy: fewest tokens |
 | API design | pstack `principle-boundary-discipline` | 0.98 (0.98) | +0.00 [-0.01, +0.01] | Tie: fewest tokens |
-| Implementation planning | ECC `planner` agent + `/plan` | 0.85 (0.87) | -0.02 [-0.12, +0.07] | Tie: fewest tokens |
+| Implementation planning | pstack `architect` + `figure-it-out` | 0.90 (0.87) | +0.04 [+0.01, +0.07] | Tie: better than the baseline, fewer tokens than Addy |
 | Deploy and CI | ECC `deployment-patterns` + `docker-patterns` | 0.97 (0.98) | -0.01 [-0.02, +0.00] | Tie: fewest tokens |
 
 What the results show:
 
 - All five picks are ties, not proven wins (for test-driven development, a tie with Addy; ECC scored lower).
-  No pick scored better than the no-skill baseline.
-- On planning, the pstack and Addy candidates scored better than the baseline (+0.04 and +0.02), but their
-  scores tie with the ECC candidate, and the tie rule picks the candidate with the fewest tokens. The ECC
-  candidate had one run that the judge marked harmful.
+  Only the planning pick scored better than the no-skill baseline.
+- On planning, the pstack and Addy candidates scored better than the baseline (+0.04 and +0.02). The ECC
+  candidate did not, and it had one run that the judge marked harmful. The scores of all three tie, so the
+  first tie step removes ECC, and the second step picks pstack (251k tokens against 288k for Addy). The ECC
+  `planner` agent and `/plan` command stay in the plugin, because other items use them.
 - On test-driven development, the ECC candidate scored lower than the baseline (-0.06 [-0.15, -0.01]).
 - The current models score high without any skill. The plan asked for 5 cases for each job where the baseline
   scores 0.7 or less. Only 1 of 30 cases did that (s1-postcodes, at 0.60 to 0.65), so that goal was not met.
