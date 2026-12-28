@@ -167,6 +167,18 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(text.endswith("agent body\n\nskill body\n"))
         self.assertNotIn("name: a\n", text)
 
+    def test_read_only_persona_asks_for_the_diff(self) -> None:
+        self.items.append({"id": "persona:y", "source": "up", "kind": "agent", "upstream": "agents/a.md",
+                           "dest": "agents/persona-y.md", "build": "persona", "changed": True,
+                           "persona": {"model": "haiku", "access": "edit"}})
+        self.write_catalog()
+        self.run_build()
+        text = (self.repo / "agents/persona-x.md").read_text()
+        description = next(l for l in text.splitlines() if l.startswith("description:"))
+        self.assertIn("diff", description)          # the main session reads this when it delegates
+        self.assertIn("cannot run commands", text)  # the persona knows why git fails
+        self.assertNotIn("cannot run commands", (self.repo / "agents/persona-y.md").read_text())
+
     def test_hooks_keep_only_listed_and_skip_pending_registration(self) -> None:
         self.run_build()
         hooks = json.loads((self.repo / "hooks/hooks.json").read_text())["hooks"]

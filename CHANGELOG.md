@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 (2026-12-28)
+
+- The 4 read-only personas (code reviewer, security engineer, product manager, researcher) cannot run
+  commands. Their description now tells Claude to put the diff in the request when the work is about code
+  changes. Their instructions tell them to review that diff, or to say that the request gave none.
+
 ## 1.0.0 (2026-12-27)
 
 First release.

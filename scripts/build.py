@@ -150,7 +150,9 @@ def build_persona(plan: Plan, it: dict, src: Path, meta: dict) -> None:
     role = name.removeprefix("persona-")
     title = role.replace("-", " ")
     read_only = p.get("access") == "read"
-    access = ("You only read. Do not change any file. Give findings with file:line." if read_only else
+    access = ("You only read. Do not change any file. Give findings with file:line. You cannot run commands, so "
+              "you cannot run git. Review the diff that the request gives. If the request is about changes but "
+              "gives no diff, tell the main session so. Then review the files that it names." if read_only else
               "You may change files in the current project, but only what the request needs.")
     if p.get("role_note"):
         access += " " + " ".join(p["role_note"].split())
@@ -160,7 +162,9 @@ def build_persona(plan: Plan, it: dict, src: Path, meta: dict) -> None:
         "---\n"
         f"name: {name}\n"
         f"description: A {title} persona. Use only when the user asks for the {title} by name "
-        f"(for example \"ask the {title}\").\n"
+        f"(for example \"ask the {title}\")."
+        + (" It cannot run commands. If the request is about code changes, put the diff (git diff output) in the request."
+           if read_only else "") + "\n"
         f"tools: {', '.join(READ_TOOLS if read_only else EDIT_TOOLS)}\n"
         f"model: {p.get('model', 'sonnet')}\n"
         "---\n"
