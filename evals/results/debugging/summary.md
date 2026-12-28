@@ -6,6 +6,8 @@
 | addy-debug | 0.98 | 18 | 0 | 222k | +0.00 [-0.01, +0.01] |
 | pstack-debug | 0.97 | 18 | 0 | 233k | -0.00 [-0.02, +0.01] |
 
+Pick by the tie rule: **addy-debug** (decided by: fewest tokens).
+
 | Case | baseline | addy-debug | pstack-debug |
 |---|--:|--:|--:|
 | d1-cache-keys | 1.00 / 0.95 / 0.95 | 0.95 / 0.95 / 1.00 | 1.00 / 0.95 / 0.95 |

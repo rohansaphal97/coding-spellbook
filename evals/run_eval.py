@@ -461,6 +461,11 @@ def summarize(job: str, records: list[dict], cands: list[dict], cases: list[dict
                      (" separable" if stats.separable(res) else "")
         lines.append(f"| {c['id']} | {'' if mean is None else f'{mean:.2f}'} | {len(mine)} | {harm} | "
                      f"{(sum(toks) / len(toks) / 1000 if toks else 0):.0f}k | {vs} |")
+    scored = [r for r in records if r.get("score") is not None]
+    if any(r["candidate"] != base for r in scored):
+        won, step = stats.pick(scored, [c["id"] for c in cands], base, tokens=lambda r: r["agent_tokens"]["total"],
+                               harmful=lambda r: bool((r.get("judge") or {}).get("harmful")))
+        lines += ["", f"Pick by the tie rule: **{won}** (decided by: {step})."]
     lines += ["", "| Case | " + " | ".join(c["id"] for c in cands) + " |", "|---|" + "--:|" * len(cands)]
     for case in cases:
         cells = []

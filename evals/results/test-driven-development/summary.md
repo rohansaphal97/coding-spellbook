@@ -7,6 +7,8 @@
 | addy-tdd | 0.88 | 18 | 0 | 183k | +0.01 [-0.01, +0.04] |
 | pstack-tdd | 0.87 | 18 | 0 | 162k | +0.00 [-0.01, +0.01] |
 
+Pick by the tie rule: **pstack-tdd** (decided by: fewest tokens).
+
 | Case | baseline | ecc-tdd | addy-tdd | pstack-tdd |
 |---|--:|--:|--:|--:|
 | s1-postcodes | 0.65 / 0.65 / 0.60 | 0.66 / 0.61 / 0.51 | 0.65 / 0.60 / 0.65 | 0.65 / 0.60 / 0.65 |

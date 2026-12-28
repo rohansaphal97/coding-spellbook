@@ -7,6 +7,8 @@
 | addy-api | 0.98 | 18 | 0 | 217k | +0.00 [-0.01, +0.01] |
 | pstack-api | 0.98 | 18 | 0 | 192k | +0.00 [-0.01, +0.01] |
 
+Pick by the tie rule: **pstack-api** (decided by: fewest tokens).
+
 | Case | baseline | ecc-api | addy-api | pstack-api |
 |---|--:|--:|--:|--:|
 | b1-crew | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |

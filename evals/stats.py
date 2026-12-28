@@ -42,3 +42,42 @@ def separable(result: dict) -> bool:
     if result["low"] is None:
         return False
     return result["low"] > TOLERANCE or result["high"] < -TOLERANCE
+
+
+def pick(records: list[dict], candidates: list[str], baseline: str, tokens, harmful) -> tuple[str, str]:
+    """The tie rule: return (picked candidate, the step that decided it).
+
+    1. "best score": the candidate with the best mean wins if it is separable from every other candidate.
+    2. Otherwise the candidates that tie with it go on. "no harmful run": a candidate with a harmful run loses.
+    3. "beats the baseline": a candidate separable above the baseline wins over one that is not.
+    4. "fewest tokens": the lowest mean of tokens(record) over its runs.
+    A step that would remove every candidate is skipped. The baseline is never picked.
+    `tokens` and `harmful` take one run record, because the two eval runners store them differently.
+    """
+    def mean(cand: str) -> float:
+        means = _case_means(records, cand)
+        return math.fsum(means.values()) / len(means) if means else -1.0
+
+    def runs(cand: str) -> list[dict]:
+        return [r for r in records if r["candidate"] == cand]
+
+    pool = [c for c in candidates if c != baseline and _case_means(records, c)]
+    if not pool:
+        raise ValueError("no candidate has a scored run")
+    leader = max(pool, key=mean)  # max keeps the first of equal means: the order of candidates.yaml
+    tied = [c for c in pool if c == leader or not separable(compare(records, leader, c))]
+    if len(tied) == 1:
+        return leader, "best score"
+    steps = [
+        ("no harmful run", lambda c: not any(harmful(r) for r in runs(c))),
+        ("beats the baseline", lambda c: (lambda res: separable(res) and res["mean_diff"] > 0)(
+            compare(records, c, baseline))),
+    ]
+    for name, keep in steps:
+        kept = [c for c in tied if keep(c)]
+        if kept:
+            tied = kept
+        if len(tied) == 1:
+            return tied[0], name
+    best = min(tied, key=lambda c: math.fsum(tokens(r) for r in runs(c)) / len(runs(c)))
+    return best, "fewest tokens"

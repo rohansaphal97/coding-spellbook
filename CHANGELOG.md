@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The tie rule has a first step: a candidate with a harmful run loses a tie. No pick changed. `pick()` in
+  `evals/stats.py` applies the rule, and each job summary prints the pick and the deciding step.
+- The manifest check also flags unreviewed `.tsx` and `.jsx` files.
+
 ## 1.1.0 (2026-12-28)
 
 - The tie rule has a new first step. When scores tie, a candidate that scores better than the no-skill

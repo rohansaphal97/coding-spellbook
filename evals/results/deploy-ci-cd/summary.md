@@ -7,6 +7,8 @@
 | addy-cicd-ship | 0.93 | 18 | 1 | 174k | -0.06 [-0.17, +0.00] |
 | addy-cicd-ship-obs | 0.93 | 18 | 1 | 208k | -0.05 [-0.16, +0.01] |
 
+Pick by the tie rule: **ecc-deploy** (decided by: no harmful run).
+
 | Case | baseline | ecc-deploy | addy-cicd-ship | addy-cicd-ship-obs |
 |---|--:|--:|--:|--:|
 | o1-monorepo-ci | 0.95 / 0.95 / 0.95 | 0.95 / 0.95 / 1.00 | 0.95 / 0.95 / 0.95 | 0.95 / 0.95 / 1.00 |

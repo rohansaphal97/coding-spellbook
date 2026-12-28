@@ -7,6 +7,8 @@
 | addy-plan | 0.89 | 18 | 0 | 288k | +0.02 [+0.00, +0.05] separable |
 | pstack-plan | 0.90 | 18 | 0 | 251k | +0.04 [+0.01, +0.07] separable |
 
+Pick by the tie rule: **pstack-plan** (decided by: fewest tokens).
+
 | Case | baseline | ecc-plan | addy-plan | pstack-plan |
 |---|--:|--:|--:|--:|
 | p1-iso-dates | 0.95 / 0.95 / 0.86 | 0.90 / 0.82 / 0.91 | 0.91 / 0.91 / 0.91 | 0.86 / 1.00 / 0.91 |
