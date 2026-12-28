@@ -16,3 +16,7 @@ candidates:
   catalog_id: cursor-pstack:skill:principle-boundary-discipline
   files:
   - cursor-pstack:pstack/skills/principle-boundary-discipline/SKILL.md
+- id: ponytail
+  catalog_id: ponytail:skill:ponytail
+  files:
+  - ponytail:skills/ponytail/SKILL.md

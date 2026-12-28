@@ -18,7 +18,7 @@ The third line installs the rules (see [Rules](#rules)). Start a new Claude Code
 
 | Part | Count | Where |
 |---|--:|---|
-| Skills | 47 | `skills/` |
+| Skills | 48 | `skills/` |
 | Slash commands | 11 | `commands/` |
 | Agents | 25 (12 of them team personas) | `agents/` |
 | Hooks | 7 (the verify gate, plus small reminders and warnings from everything-claude-code) | `hooks/hooks.json` |
@@ -69,16 +69,17 @@ This README says when a pick is a tie, not a proven win. See [Eval results](#eva
 ## Eval results
 
 Each of the 5 contested jobs has 6 cases. Each candidate ran 3 times on each case with Claude Sonnet, and
-Claude Opus judged the results (342 runs, in December 2026; the ECC candidates ran on ECC commit 88e768f). The
-interval is a 95% paired bootstrap interval for the difference from the no-skill baseline.
+Claude Opus judged the results (432 runs, in December 2026; the ECC candidates ran on ECC commit 88e768f, and
+the ponytail candidate added 90 runs on ponytail commit c018488). The interval is a 95% paired bootstrap
+interval for the difference from the no-skill baseline.
 
 | Job | Pick | Mean score (baseline) | Difference from baseline | How the pick was made |
 |---|---|--:|---|---|
 | Debugging | Addy `debugging-and-error-recovery` | 0.98 (0.98) | +0.00 [-0.01, +0.01] | Tie: fewest tokens |
 | Test-driven development | pstack `tdd` | 0.87 (0.87) | +0.00 [-0.01, +0.01] | Tie with Addy: fewest tokens |
-| API design | pstack `principle-boundary-discipline` | 0.98 (0.98) | +0.00 [-0.01, +0.01] | Tie: fewest tokens |
+| API design | ponytail `ponytail` | 0.98 (0.98) | -0.01 [-0.03, +0.01] | Tie: fewest tokens (179k, pstack 192k) |
 | Implementation planning | pstack `architect` + `figure-it-out` | 0.90 (0.87) | +0.04 [+0.01, +0.07] | Tie: better than the baseline, fewer tokens than Addy |
-| Deploy and CI | ECC `deployment-patterns` + `docker-patterns` | 0.97 (0.98) | -0.01 [-0.02, +0.00] | Tie: no harmful run (the Addy candidates had one each) |
+| Deploy and CI | ponytail `ponytail` | 0.98 (0.98) | -0.00 [-0.01, +0.00] | Tie: no harmful run, then fewest tokens (113k, ECC 169k) |
 
 What the results show:
 

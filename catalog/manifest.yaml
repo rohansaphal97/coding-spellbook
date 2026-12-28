@@ -74,7 +74,7 @@ items:
   job: deploy-ci-cd
   status: adopted
   changed: false
-  reason: 'Deploy-ci-cd pick by the tie rule: all candidates tied, fewest tokens. No candidate beat the no-skill baseline; the two Addy candidates each had one harmful run. See evals/results/deploy-ci-cd/summary.md.'
+  reason: 'Was the deploy-ci-cd pick up to 1.1.0. In 1.2.0 it lost the tie to ponytail (no candidate beat the no-skill baseline; 169k against 113k tokens). Kept as a deploy reference. See evals/results/deploy-ci-cd/summary.md.'
 - id: ecc:skill:docker-patterns
   source: everything-claude-code
   kind: skill
@@ -83,7 +83,7 @@ items:
   job: deploy-ci-cd
   status: adopted
   changed: false
-  reason: 'Part of the deploy-ci-cd pick, with deployment-patterns (the eval arm used both).'
+  reason: 'Was part of the deploy-ci-cd pick up to 1.1.0, with deployment-patterns (the eval arm used both). Kept as a Docker reference.'
 - id: ecc:skill:e2e-testing
   source: everything-claude-code
   kind: skill
@@ -656,7 +656,7 @@ items:
   job: api-design
   status: adopted
   changed: false
-  reason: 'API-design pick by the tie rule: no candidate beat the no-skill baseline; fewest tokens. See evals/results/api-design/summary.md.'
+  reason: 'Was the API-design pick up to 1.1.0. In 1.2.0 it lost the tie to ponytail (all candidates tied, no candidate beat the no-skill baseline; 192k against 179k tokens). Kept because it is a general rule for module boundaries. See evals/results/api-design/summary.md.'
 - id: pstack:skill:architect
   source: cursor-pstack
   kind: skill
@@ -751,6 +751,15 @@ items:
   status: adopted
   changed: false
   reason: 'Read-only list of deferred shortcuts, from `shortcut:` comments or a marker word that you name (for example TODO). No other item does this job, so it has no eval. It only reads and reports; it writes a file only if you ask.'
+- id: ponytail:skill:ponytail
+  source: ponytail
+  kind: skill
+  upstream: skills/ponytail/
+  dest: skills/ponytail/
+  job: api-design
+  status: adopted
+  changed: false
+  reason: 'Pick of two jobs by the tie rule: api-design and deploy-ci-cd. In both, all candidates tied, no candidate beat the no-skill baseline, and ponytail used the fewest tokens (api-design 179k against 192k for pstack; deploy-ci-cd 113k against 169k for ECC). It scored below the baseline on debugging (-0.07, separable). See evals/results/<job>/summary.md. Note: it mentions a /ponytail command that the plugin does not ship.'
 - id: persona:product-manager
   source: addyosmani-agent-skills
   kind: agent

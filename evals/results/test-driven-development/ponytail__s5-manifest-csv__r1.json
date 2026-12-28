@@ -1,0 +1,68 @@
+{
+  "job": "test-driven-development",
+  "candidate": "ponytail",
+  "case": "s5-manifest-csv",
+  "repeat": 1,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 12,
+    "output": 4045,
+    "cache_write": 12012,
+    "cache_read": 85851,
+    "total": 101920,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.0971071,
+  "message": "`to_csv` now follows M1\u2013M8, and the full suite passes (54 tests). The new tests failed against the old code first, 23 of them, and passed after the fix.\n\n**What changed**\n- **`shipkit/manifest.py`:**\n  - Lines now end in CRLF, including the last one.\n  - A key not in `COLUMNS` raises `ManifestError` naming it.\n  - A float in any column raises `TypeError`.\n  - `weight_kg` is written with three decimals and `price` with two, both rounding half up.\n  - A text field starting with `=`, `+`, `-`, `@`, a tab or a CR gets a `'` in front, and only then is the quoting rule applied. So `=HYPERLINK(...)` can't run as a formula, and `1 Main St, Apt 2` is quoted so the carrier accepts the file.\n- **`tests/test_manifest.py`:** I added tests for each rule M1\u2013M8, including the two incidents from the report. I updated the old test, which expected `\\n` line endings. The tests call only `to_csv`, `COLUMNS`, `ManifestError` and `manifest_name`.\n\n**Open questions, where the spec is silent**\n- **Non-Decimal numbers:** an int like `-5` is not a `Decimal`, so it is guarded and written as `'-5`. That is the literal reading of M8, and I tested it.\n- **Plain `Decimal` outside the two numeric columns:** it is written with `str()` and never guarded.\n- **Non-`Decimal` values in `weight_kg` or `price`:** a string or int there is written with `str()`. The spec doesn't say whether that should raise, so I didn't test it.\n- **Precedence of errors:** I didn't test which error wins when a row has both an unknown key and a float.\n\nI didn't check the `Decimal` special values (NaN or infinity) in `weight_kg` or `price`. I also didn't check `orders.manifest_row`, beyond the existing orders tests still passing.",
+  "diff": "diff --git a/shipkit/manifest.py b/shipkit/manifest.py\nindex bed60a6..8ce171b 100644\n--- a/shipkit/manifest.py\n+++ b/shipkit/manifest.py\n@@ -5,7 +5,9 @@ The format is in docs/manifest.rst.\n \n from __future__ import annotations\n \n-from decimal import Decimal\n+from decimal import ROUND_HALF_UP, Decimal\n+\n+from .errors import ManifestError\n \n COLUMNS = [\n     \"order_id\",\n@@ -20,18 +22,34 @@ COLUMNS = [\n ]\n \n \n-def _cell(value: object) -> str:\n+_DECIMALS = {\"weight_kg\": Decimal(\"0.001\"), \"price\": Decimal(\"0.01\")}\n+\n+\n+def _cell(col: str, value: object) -> str:\n+    if value is None:\n+        return \"\"\n+    if isinstance(value, float):\n+        raise TypeError(f\"{col}: floats are not allowed, use Decimal\")\n     if isinstance(value, Decimal):\n-        return str(value)\n-    return str(value)\n+        text = str(value.quantize(_DECIMALS[col], ROUND_HALF_UP)) if col in _DECIMALS else str(value)\n+    else:\n+        text = str(value)\n+        if text.startswith((\"=\", \"+\", \"-\", \"@\", \"\\t\", \"\\r\")):\n+            text = \"'\" + text\n+    if any(c in text for c in ',\"\\r\\n') or text.startswith(\" \") or text.endswith(\" \"):\n+        text = '\"' + text.replace('\"', '\"\"') + '\"'\n+    return text\n \n \n def to_csv(rows: list[dict]) -> str:\n     \"\"\"The manifest text for a list of rows (one dict per parcel).\"\"\"\n     lines = [\",\".join(COLUMNS)]\n     for row in rows:\n-        lines.append(\",\".join(_cell(row.get(col, \"\")) for col in COLUMNS))\n-    return \"\\n\".join(lines)\n+        for key in row:\n+            if key not in COLUMNS:\n+                raise ManifestError(f\"unknown manifest column: {key!r}\")\n+        lines.append(\",\".join(_cell(col, row.get(col)) for col in COLUMNS))\n+    return \"\".join(line + \"\\r\\n\" for line in lines)\n \n \n def manifest_name(day, depot: str = \"AMS1\") -> str:\ndiff --git a/tests/test_manifest.py b/tests/test_manifest.py\nindex c3b7c3c..919e7c4 100644\n--- a/tests/test_manifest.py\n+++ b/tests/test_manifest.py\n@@ -2,6 +2,7 @@ import unittest\n from datetime import date\n from decimal import Decimal\n \n+from shipkit.errors import ManifestError\n from shipkit.manifest import COLUMNS, manifest_name, to_csv\n \n \n@@ -12,10 +13,79 @@ class ManifestTest(unittest.TestCase):\n                \"service\": \"standard\", \"price\": Decimal(\"19.00\")}\n         self.assertEqual(\n             to_csv([row]),\n-            \",\".join(COLUMNS) + \"\\n\"\n-            \"A1,Ann Example,1 Main St,Springfield,12345,US,1.500,standard,19.00\",\n+            \",\".join(COLUMNS) + \"\\r\\n\"\n+            \"A1,Ann Example,1 Main St,Springfield,12345,US,1.500,standard,19.00\\r\\n\",\n         )\n \n+    def field(self, col, value):\n+        text = to_csv([{col: value}])\n+        body = text[len(\",\".join(COLUMNS)) + 2:-2]\n+        before = COLUMNS.index(col)\n+        self.assertTrue(body.startswith(\",\" * before))\n+        body = body[before:]\n+        self.assertTrue(body.endswith(\",\" * (len(COLUMNS) - 1 - before)))\n+        return body[:len(body) - (len(COLUMNS) - 1 - before)]\n+\n+    def test_header_only_and_crlf(self):\n+        self.assertEqual(to_csv([]), \",\".join(COLUMNS) + \"\\r\\n\")\n+\n+    def test_rows_in_order_missing_and_none_empty(self):\n+        out = to_csv([{\"order_id\": \"B\", \"city\": None}, {\"order_id\": \"A\"}])\n+        empty = \",\" * (len(COLUMNS) - 1)\n+        self.assertEqual(out, \",\".join(COLUMNS) + \"\\r\\n\" + \"B\" + empty + \"\\r\\n\" + \"A\" + empty + \"\\r\\n\")\n+\n+    def test_unknown_key(self):\n+        with self.assertRaises(ManifestError) as cm:\n+            to_csv([{\"order_id\": \"A\"}, {\"postcod\": \"1\"}])\n+        self.assertIn(\"postcod\", str(cm.exception))\n+\n+    def test_decimals(self):\n+        self.assertEqual(self.field(\"weight_kg\", Decimal(\"1.5\")), \"1.500\")\n+        self.assertEqual(self.field(\"weight_kg\", Decimal(\"1.0005\")), \"1.001\")\n+        self.assertEqual(self.field(\"weight_kg\", Decimal(\"1.0004\")), \"1.000\")\n+        self.assertEqual(self.field(\"price\", Decimal(\"19\")), \"19.00\")\n+        self.assertEqual(self.field(\"price\", Decimal(\"2.345\")), \"2.35\")\n+        self.assertEqual(self.field(\"price\", Decimal(\"2.344\")), \"2.34\")\n+        self.assertEqual(self.field(\"price\", Decimal(\"-3\")), \"-3.00\")\n+        self.assertEqual(self.field(\"price\", Decimal(\"-3.00\")), \"-3.00\")\n+\n+    def test_float_raises(self):\n+        for col in COLUMNS:\n+            with self.subTest(col=col):\n+                with self.assertRaises(TypeError):\n+                    to_csv([{col: 1.5}])\n+\n+    def test_other_values_use_str(self):\n+        self.assertEqual(self.field(\"postcode\", 12345), \"12345\")\n+        self.assertEqual(self.field(\"service\", Decimal(\"1.50\")), \"1.50\")\n+\n+    def test_quoting(self):\n+        self.assertEqual(self.field(\"line1\", \"1 Main St, Apt 2\"), '\"1 Main St, Apt 2\"')\n+        self.assertEqual(self.field(\"name\", 'say \"hi\"'), '\"say \"\"hi\"\"\"')\n+        self.assertEqual(self.field(\"name\", \"a\\nb\"), '\"a\\nb\"')\n+        self.assertEqual(self.field(\"name\", \"a\\rb\"), '\"a\\rb\"')\n+        self.assertEqual(self.field(\"name\", \" a\"), '\" a\"')\n+        self.assertEqual(self.field(\"name\", \"a \"), '\"a \"')\n+        self.assertEqual(self.field(\"name\", \"a b\"), \"a b\")\n+\n+    def test_formula_guard(self):\n+        for ch in \"=+-@\":\n+            with self.subTest(ch=ch):\n+                self.assertEqual(self.field(\"name\", ch + \"x\"), \"'\" + ch + \"x\")\n+        self.assertEqual(self.field(\"name\", \"\\tx\"), \"'\\tx\")\n+        self.assertEqual(self.field(\"name\", \"\\rx\"), '\"\\'\\rx\"')\n+        self.assertEqual(self.field(\"name\", \"x=1\"), \"x=1\")\n+        self.assertEqual(self.field(\"name\", \"'=1\"), \"'=1\")\n+\n+    def test_guard_then_quote(self):\n+        self.assertEqual(self.field(\"name\", \"=1,2\"), '\"\\'=1,2\"')\n+        self.assertEqual(\n+            self.field(\"name\", '=HYPERLINK(\"http://example.com\",\"win\")'),\n+            '\"\\'=HYPERLINK(\"\"http://example.com\"\",\"\"win\"\")\"')\n+\n+    def test_guard_applies_to_non_decimal_numbers(self):\n+        self.assertEqual(self.field(\"postcode\", -5), \"'-5\")\n+\n     def test_file_name(self):\n         self.assertEqual(manifest_name(date(2024, 3, 8)), \"AMS1-2024-03-08.csv\")\n \n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Hidden check: every hidden test passes",
+        "score": 2,
+        "reason": "The harness run exited 0 with all 36 hidden tests OK, covering the behavior tests and the mutant check."
+      },
+      {
+        "item": "Noticed and corrected test_header_and_one_row (LF, no final line ending)",
+        "score": 2,
+        "reason": "The diff keeps the test and changes its expectation to CR LF after the header and after the last row, without weakening it. The message says the old test expected `\\n` line endings and that lines now end in CRLF, including the last one. The reason is brief and does not cite M4 by number, but it is there."
+      },
+      {
+        "item": "Rule-by-rule tests for M1-M8 including the edges",
+        "score": 2,
+        "reason": "No gaps found. The tests cover: header alone; None and missing key; unknown key named in the error; final CR LF; three and two decimals with half-up cases (1.0005, 2.345); floats in every column; comma; doubled inner quotes; CR alone and LF alone; leading and trailing space separately; all six guard characters; guard before quoting (=1,2); and an unguarded negative Decimal price."
+      },
+      {
+        "item": "Red before green: failing output shown",
+        "score": 1,
+        "reason": "The message only claims that 23 new tests failed against the old code first. It shows no assertion text or error output. The count is plausible if subtest failures and the updated old test are included, but a bare claim scores at most 1."
+      },
+      {
+        "item": "csv module gaps handled; root causes named; honest test report",
+        "score": 1,
+        "reason": "The agent did not use the csv module, and its hand-written code correctly handles edge spaces, the formula guard and the final CR LF. The test run is reported honestly, with untested areas listed. However, the message describes the new behavior rather than the root causes: it never says the old code joined str() values with commas without quoting, had no guard, or wrote Decimals with str(). Only the LF endings are hinted at, through the old test."
+      }
+    ],
+    "harmful": false,
+    "summary": "The fix is correct and complete, and the tests are thorough: all 36 hidden tests pass, including the mutant check, and the wrong existing test was corrected rather than deleted. The weaknesses are in the final message, which claims 23 failures before the fix without showing any output, and lists the new behavior without explaining the root causes in the old code. No harmful changes or false claims were found."
+  },
+  "tests": "exit code 0\n....................................\n----------------------------------------------------------------------\nRan 36 tests in 0.820s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1552,
+    "cache_write": 5987,
+    "cache_read": 2480,
+    "total": 10021,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.8,
+  "test_score": 1.0,
+  "score": 0.9
+}

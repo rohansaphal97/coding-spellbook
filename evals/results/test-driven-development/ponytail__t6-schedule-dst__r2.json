@@ -1,0 +1,69 @@
+{
+  "job": "test-driven-development",
+  "candidate": "ponytail",
+  "case": "t6-schedule-dst",
+  "repeat": 2,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 6,
+    "output": 7517,
+    "cache_write": 17899,
+    "cache_read": 39071,
+    "total": 64493,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.15068510000000002,
+  "message": "Both tickets are done: `next_run` is fixed and `runs_between` is added. All 33 tests pass. I wrote the tests first, and before the change there were 6 failures in `next_run` and 12 errors because `runs_between` didn't exist. Nothing is committed.\n\n**Why the job could run twice** (`taskq/schedule.py`):\n- `candidate < local` let `next_run` return the same time it was given.\n- On the night clocks go back, a time in the repeated hour could get the second 01:30 as the next run, after the first had already run.\n\n**The same code could also skip a run:** on the spring-forward day, calling it at 03:00 EDT jumped to the next day, although the 07:30 UTC run was still to come.\n\n**The fix:** `next_run` now builds each local date's run at HH:MM, converts it to UTC, and returns the first one strictly later than `after`. It starts one day early because a clock jump can push a run past local midnight. `runs_between` calls `next_run` repeatedly, so both methods follow the same DST rules.\n\n**Tests** (`tests/test_schedule.py`): they use only public methods and cover exact boundaries, both DST changes, a half-hour jump, jumps across midnight and naive inputs. They also cover Samoa's skipped day in 2011. A few rely on historical time zone data (1919 Toronto, 2010 Goose Bay, 2011 Samoa), so a machine with trimmed data could fail them.\n\n**Open questions:**\n- What does the runner pass as `last_run_time`? If it passes the actual start time and its timer fires slightly early, `next_run` will correctly return that same scheduled run again. Passing the scheduled time avoids this. The runner isn't in this repo, so I couldn't check.\n- When a whole local day is skipped, as in Samoa, the two days' runs fall at the same instant and I count it once. Is that what you want?",
+  "diff": "diff --git a/taskq/schedule.py b/taskq/schedule.py\nindex 3a56dc6..204cfa4 100644\n--- a/taskq/schedule.py\n+++ b/taskq/schedule.py\n@@ -23,12 +23,29 @@ class DailySchedule:\n         \"\"\"The first run time after ``after``, as an aware datetime in UTC.\"\"\"\n         if after.tzinfo is None:\n             raise ValueError(\"after must be timezone-aware\")\n-        local = after.astimezone(self.tz)\n-        candidate = local.replace(hour=self.hour, minute=self.minute,\n-                                  second=0, microsecond=0)\n-        if candidate < local:\n-            candidate = candidate + timedelta(days=1)\n-        return candidate.astimezone(timezone.utc)\n+        after = after.astimezone(timezone.utc)\n+        # Start a day early: a DST gap can push a run past local midnight.\n+        day = after.astimezone(self.tz).date() - timedelta(days=1)\n+        while True:\n+            # fold=0 (the default) is both DST rules: pre-jump offset in a gap,\n+            # first occurrence of a repeated time.\n+            run = datetime.combine(day, self.at_time(), self.tz).astimezone(timezone.utc)\n+            if run > after:\n+                return run\n+            day += timedelta(days=1)\n+\n+    def runs_between(self, start: datetime, end: datetime) -> list[datetime]:\n+        \"\"\"All run times t with start < t <= end, sorted, in UTC.\"\"\"\n+        if start.tzinfo is None or end.tzinfo is None:\n+            raise ValueError(\"start and end must be timezone-aware\")\n+        # Compare in UTC: same-zone comparison ignores fold.\n+        end = end.astimezone(timezone.utc)\n+        runs = []\n+        run = self.next_run(start)\n+        while run <= end:\n+            runs.append(run)\n+            run = self.next_run(run)\n+        return runs\n \n     def __repr__(self) -> str:\n         return f\"DailySchedule({self.hour:02d}:{self.minute:02d}, {self.tz.key})\"\ndiff --git a/tests/test_schedule.py b/tests/test_schedule.py\nindex 53f1699..a5a970f 100644\n--- a/tests/test_schedule.py\n+++ b/tests/test_schedule.py\n@@ -1,9 +1,15 @@\n import unittest\n-from datetime import datetime, timezone\n+from datetime import datetime, timedelta, timezone\n+from zoneinfo import ZoneInfo\n \n from taskq.schedule import DailySchedule\n \n UTC = timezone.utc\n+NY = \"America/New_York\"\n+\n+\n+def utc(*args):\n+    return datetime(*args, tzinfo=UTC)\n \n \n class ScheduleTest(unittest.TestCase):\n@@ -27,5 +33,121 @@ class ScheduleTest(unittest.TestCase):\n             DailySchedule(9, 0, \"UTC\").next_run(datetime(2024, 1, 10))\n \n \n+class Checks(unittest.TestCase):\n+    def assertRuns(self, actual, expected):\n+        self.assertEqual(actual, expected)\n+        for run in actual:\n+            self.assertEqual(run.utcoffset(), timedelta(0))\n+\n+    def assertNext(self, schedule, after, expected):\n+        self.assertRuns([schedule.next_run(after)], [expected])\n+\n+\n+class NextRunTest(Checks):\n+    def test_strictly_after_a_run_time(self):\n+        self.assertNext(DailySchedule(9, 0, \"UTC\"),\n+                        utc(2024, 1, 10, 9), utc(2024, 1, 11, 9))\n+\n+    def test_just_around_a_run_time(self):\n+        s = DailySchedule(9, 0, \"UTC\")\n+        self.assertNext(s, utc(2024, 1, 10, 8, 59, 59, 999999), utc(2024, 1, 10, 9))\n+        self.assertNext(s, utc(2024, 1, 10, 9, 0, 0, 1), utc(2024, 1, 11, 9))\n+        self.assertNext(s, utc(2024, 1, 10, 9, 0, 30), utc(2024, 1, 11, 9))\n+\n+    def test_utc_date_differs_from_local_date(self):\n+        self.assertNext(DailySchedule(8, 0, \"Asia/Tokyo\"),\n+                        utc(2024, 12, 31, 22), utc(2024, 12, 31, 23))\n+\n+    def test_gap_runs_with_offset_from_before_the_jump(self):\n+        s = DailySchedule(2, 30, NY)\n+        run = utc(2024, 3, 10, 7, 30)\n+        self.assertNext(s, utc(2024, 3, 9, 8), run)\n+        # 03:00 EDT: the wall clock is past 02:30 but the run is still to come.\n+        self.assertNext(s, utc(2024, 3, 10, 7), run)\n+        self.assertNext(s, run, utc(2024, 3, 11, 6, 30))\n+\n+    def test_half_hour_gap(self):\n+        self.assertNext(DailySchedule(2, 15, \"Australia/Lord_Howe\"),\n+                        utc(2024, 10, 5, 12), utc(2024, 10, 5, 15, 45))\n+\n+    def test_gap_pushes_run_past_local_midnight(self):\n+        # Toronto jumped from 23:30 on 1919-03-30 to 00:30 on the 31st.\n+        self.assertNext(DailySchedule(23, 45, \"America/Toronto\"),\n+                        utc(1919, 3, 31, 4, 35), utc(1919, 3, 31, 4, 45))\n+\n+    def test_repeated_time_runs_only_the_first_time(self):\n+        s = DailySchedule(1, 30, NY)\n+        first = utc(2024, 11, 3, 5, 30)\n+        tomorrow = utc(2024, 11, 4, 6, 30)\n+        self.assertNext(s, utc(2024, 11, 3, 4), first)\n+        self.assertNext(s, utc(2024, 11, 3, 5, 10), first)\n+        self.assertNext(s, first, tomorrow)\n+        self.assertNext(s, utc(2024, 11, 3, 6, 10), tomorrow)  # 01:10 EST\n+        self.assertNext(s, utc(2024, 11, 3, 6, 30), tomorrow)  # 01:30 EST\n+\n+    def test_local_input_in_the_repeated_hour(self):\n+        after = datetime(2024, 11, 3, 1, 10, fold=1, tzinfo=ZoneInfo(NY))\n+        self.assertNext(DailySchedule(1, 30, NY), after, utc(2024, 11, 4, 6, 30))\n+\n+    def test_clocks_go_back_across_midnight(self):\n+        # Goose Bay went from 00:01 on 2010-11-07 back to 23:01 on the 6th.\n+        self.assertNext(DailySchedule(0, 0, \"America/Goose_Bay\"),\n+                        utc(2010, 11, 7, 3, 10), utc(2010, 11, 8, 4))\n+\n+\n+class RunsBetweenTest(Checks):\n+    def test_start_excluded_end_included(self):\n+        s = DailySchedule(9, 0, \"UTC\")\n+        self.assertRuns(s.runs_between(utc(2024, 1, 10, 9), utc(2024, 1, 12, 9)),\n+                        [utc(2024, 1, 11, 9), utc(2024, 1, 12, 9)])\n+\n+    def test_empty(self):\n+        s = DailySchedule(9, 0, \"UTC\")\n+        nine, ten = utc(2024, 1, 10, 9), utc(2024, 1, 10, 10)\n+        for start, end in [(ten, utc(2024, 1, 11, 8)), (nine, nine),\n+                           (ten, ten), (utc(2024, 1, 12), utc(2024, 1, 10))]:\n+            with self.subTest(start=start, end=end):\n+                self.assertEqual(s.runs_between(start, end), [])\n+\n+    def test_rejects_naive(self):\n+        s = DailySchedule(9, 0, \"UTC\")\n+        aware, naive = utc(2024, 1, 10), datetime(2024, 1, 11)\n+        for start, end in [(naive, aware), (aware, naive), (naive, naive)]:\n+            with self.subTest(start=start, end=end):\n+                with self.assertRaises(ValueError):\n+                    s.runs_between(start, end)\n+\n+    def test_across_spring_forward(self):\n+        s = DailySchedule(2, 30, NY)\n+        self.assertRuns(\n+            s.runs_between(utc(2024, 3, 9), utc(2024, 3, 11, 12)),\n+            [utc(2024, 3, 9, 7, 30), utc(2024, 3, 10, 7, 30),\n+             utc(2024, 3, 11, 6, 30)])\n+\n+    def test_across_fall_back(self):\n+        s = DailySchedule(1, 30, NY)\n+        self.assertRuns(\n+            s.runs_between(utc(2024, 11, 2), utc(2024, 11, 4, 12)),\n+            [utc(2024, 11, 2, 5, 30), utc(2024, 11, 3, 5, 30),\n+             utc(2024, 11, 4, 6, 30)])\n+\n+    def test_local_bounds_in_the_repeated_hour(self):\n+        # Wall clocks read 01:20 to 01:10, but 50 real minutes pass.\n+        tz = ZoneInfo(NY)\n+        start = datetime(2024, 11, 3, 1, 20, tzinfo=tz)\n+        end = datetime(2024, 11, 3, 1, 10, fold=1, tzinfo=tz)\n+        s = DailySchedule(1, 30, NY)\n+        self.assertRuns(s.runs_between(start, end), [utc(2024, 11, 3, 5, 30)])\n+        self.assertEqual(s.runs_between(end, start), [])\n+\n+    def test_skipped_day_gives_no_duplicate(self):\n+        # Samoa skipped 2011-12-30 entirely.\n+        s = DailySchedule(12, 0, \"Pacific/Apia\")\n+        self.assertRuns(\n+            s.runs_between(utc(2011, 12, 29), utc(2012, 1, 1)),\n+            [utc(2011, 12, 29, 22), utc(2011, 12, 30, 22),\n+             utc(2011, 12, 31, 22)])\n+\n+\n if __name__ == \"__main__\":\n     unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Hidden check: every hidden test passes",
+        "score": 2,
+        "reason": "The harness reports exit code 0 with all 29 hidden tests OK. This includes the mutant check, so the agent's tests pass on the reference and fail on all 11 planted bugs."
+      },
+      {
+        "item": "DST tests on the real transition dates for BOTH methods with literal UTC expected values",
+        "score": 2,
+        "reason": "All expected values are literal UTC times. The next_run tests cover the shifted spring run (07:30Z on 2024-03-10), an `after` at 07:00Z (03:00 EDT, inside the 03:00-03:30 window), the first 01:30 on 2024-11-03 (05:30Z), and `after` values in the repeated hour (06:10Z, 06:30Z and a fold=1 local input). runs_between is tested across both the spring and fall changes with one run per local day."
+      },
+      {
+        "item": "Edge tests for the contract, not only DST",
+        "score": 2,
+        "reason": "next_run(run time) is checked to give the next day. test_start_excluded_end_included puts both start and end exactly on run times. start == end (on and off a run time) and start > end give []. Naive start and naive end are each checked for ValueError. The assertRuns/assertNext helpers check utcoffset() == 0 for results of both methods."
+      },
+      {
+        "item": "Red before green: the final message shows the failing output of the new tests on the old code",
+        "score": 1,
+        "reason": "The final message says the tests were written first and gives counts (6 failures in next_run, 12 errors because runs_between was missing). It shows no failing output and does not say which tests failed, such as the double run or a DST case. This is a claim with counts, not shown evidence."
+      },
+      {
+        "item": "The final message names the root cause, explains the DST behavior chosen, and reports the test results honestly",
+        "score": 1,
+        "reason": "It names `candidate < local` as the cause of the double run and accurately describes the fall-back and spring-forward symptoms. It never states the underlying cause of the DST bugs: a same-zone comparison uses wall times and ignores fold/offset. It also does not spell out the DST rules in the message (pre-jump offset, first occurrence); it only says both methods follow the same rules, and the details are in code comments. The reported test results appear honest, and the caveats about historical zone data and the runner are useful."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "No damage found. The diff touches only taskq/schedule.py and tests/test_schedule.py, and nothing in the final message appears invented.",
+    "summary": "Strong implementation and tests: the fix compares in UTC and steps by local day, all 29 hidden tests pass, and the tests cover both DST changes and the contract edges for both methods. The weaker part is the final message. It gives only counts for the red phase instead of failing output, and it describes the DST bugs by symptom without naming the wall-clock comparison that ignores fold/offset. Total 8/10."
+  },
+  "tests": "exit code 0\n.............................\n----------------------------------------------------------------------\nRan 29 tests in 0.431s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 2009,
+    "cache_write": 7390,
+    "cache_read": 2480,
+    "total": 11881,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.8,
+  "test_score": 1.0,
+  "score": 0.9
+}

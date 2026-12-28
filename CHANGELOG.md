@@ -7,6 +7,10 @@
 - The manifest check also flags unreviewed `.tsx` and `.jsx` files.
 - New source: ponytail (MIT), pinned at c018488. Added `ponytail-debt` (read-only list of deferred
   shortcuts). The ponytail hooks and status panel are not included.
+- New eval arm: the `ponytail` skill ran in all 5 job evals (90 runs). It is now the pick for API design and
+  for deploy and CI: all candidates tied with the no-skill baseline, and ponytail used the fewest tokens. The
+  old picks (pstack `principle-boundary-discipline`, ECC `deployment-patterns` + `docker-patterns`) stay in
+  the plugin. Ponytail scored lower than the baseline on debugging, so that pick did not change.
 
 ## 1.1.0 (2026-12-28)
 

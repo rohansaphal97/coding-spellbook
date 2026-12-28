@@ -1,0 +1,68 @@
+{
+  "job": "debugging",
+  "candidate": "baseline",
+  "case": "d2-receivables",
+  "repeat": 1,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 18,
+    "output": 4333,
+    "cache_write": 23153,
+    "cache_read": 190836,
+    "total": 218340,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.15506160000000002,
+  "message": "All four problems are fixed, and the full suite passes (59 tests, including 5 new regression tests in `tests/test_regressions.py`). I haven't committed anything.\n\n**Root causes and fixes**\n\n- **a) Dockside's due date and first reminder.**\n  - **Cause:** `Invoice.terms_days()` used `customer.terms_days or 30`, so `0` (\"due on receipt\") became 30 days. That is why the PDF showed April 3.\n  - **Same fault in dunning:** `reminder_for` used the same truthiness test for `grace_days` and `min_amount_cents`. A policy of `0` (\"no grace\", \"any amount\") silently became 3 days and 500 cents.\n  - **Fix:** all three now check `is None` (`invoice.py`, `dunning.py`).\n- **b) Harbor's payment went to INV-1000 first.**\n  - **Cause:** `Account.open_order` sorted invoices by the issue date and then by the invoice number as a string. On the same day, \"INV-1000\" sorts before \"INV-999\". `applications()` itself was correct.\n  - **Fix:** it now sorts by the issue time and then by the numeric `number_key`, as `payments.rst` says.\n  - **Knock-on effects:** dunning reminders list invoices in this order, and `open_invoices()` also uses it, so both are fixed too.\n- **c) April opening balance 200.00 higher than the March closing balance.**\n  - **Cause:** `statements.build` included payments dated on the 1st of the next month (`d <= after` instead of `d < after`). Harbor's April 1 payment appeared on the March statement and also in April's opening balance.\n  - **Fix:** the comparison is now `d < after`.\n  - **Related fix:** statement lines on the same instant and kind were ordered by the reference as a string. They now use the numeric order.\n- **d) The dunning worker repeats the same reminders every day.**\n  - **Cause:** the scheduler isn't passing a cached argument. `dunning.run(now=timeutil.utcnow())` evaluated its default once, when the module was imported, so a long-running worker was frozen at its start time.\n  - **Fix:** the default is now `None`, and the current time is read on each call.\n\n**Open questions and assumptions**\n- I treated `grace_days=0` as \"reminders start the day after the due date\", as the `dunning.py` docstring says.\n- Invoices issued at the same instant are ordered by invoice number, using the numeric order.\n- I didn't change `report.py`, `fx.py`, `catalog.py` or `tax.py`. I checked them for the same faults and found none.\n- Invoices and reminders already produced with the wrong due dates (for example C-311's INV-2207 PDF) were not regenerated or corrected.",
+  "diff": "diff --git a/ledgerlite/dunning.py b/ledgerlite/dunning.py\nindex 027573e..d8b2446 100644\n--- a/ledgerlite/dunning.py\n+++ b/ledgerlite/dunning.py\n@@ -57,7 +57,7 @@ def days_overdue(due: date, today: date) -> int:\n \n \n def reminder_for(account, today: date, policy: Policy = Policy()) -> Optional[Reminder]:\n-    grace = policy.grace_days if policy.grace_days else DEFAULT_GRACE_DAYS\n+    grace = DEFAULT_GRACE_DAYS if policy.grace_days is None else policy.grace_days\n     balances = account.balances()\n     overdue = []\n     for inv in account.open_order():\n@@ -70,7 +70,7 @@ def reminder_for(account, today: date, policy: Policy = Policy()) -> Optional[Re\n     if not overdue:\n         return None\n     amount_due = total((due for _, _, due in overdue), account.currency)\n-    minimum = DEFAULT_MIN_AMOUNT_CENTS if not policy.min_amount_cents else policy.min_amount_cents\n+    minimum = DEFAULT_MIN_AMOUNT_CENTS if policy.min_amount_cents is None else policy.min_amount_cents\n     if amount_due.cents < minimum:\n         return None\n     worst = max(days for _, days, _ in overdue)\n@@ -78,9 +78,9 @@ def reminder_for(account, today: date, policy: Policy = Policy()) -> Optional[Re\n                     amount_due)\n \n \n-def run(accounts: Iterable, now: datetime = timeutil.utcnow(), policy: Policy = Policy()) -> list[Reminder]:\n+def run(accounts: Iterable, now: Optional[datetime] = None, policy: Policy = Policy()) -> list[Reminder]:\n     \"\"\"Reminders for every account with overdue invoices, as of `now` (default: the current time).\"\"\"\n-    today = timeutil.local_date(now)\n+    today = timeutil.local_date(timeutil.utcnow() if now is None else now)\n     out = []\n     for account in accounts:\n         reminder = reminder_for(account, today, policy)\ndiff --git a/ledgerlite/invoice.py b/ledgerlite/invoice.py\nindex 5810854..df928eb 100644\n--- a/ledgerlite/invoice.py\n+++ b/ledgerlite/invoice.py\n@@ -96,7 +96,8 @@ class Invoice:\n         return timeutil.local_date(self.issued_at)\n \n     def terms_days(self) -> int:\n-        return self.customer.terms_days or settings.PAYMENT_TERMS_DAYS\n+        days = self.customer.terms_days\n+        return settings.PAYMENT_TERMS_DAYS if days is None else days\n \n     def due_date(self) -> date:\n         return timeutil.add_days(self.issue_date(), self.terms_days())\ndiff --git a/ledgerlite/payments.py b/ledgerlite/payments.py\nindex f04998a..722e5d8 100644\n--- a/ledgerlite/payments.py\n+++ b/ledgerlite/payments.py\n@@ -127,7 +127,7 @@ class Account:\n \n     def open_order(self) -> list:\n         \"\"\"Invoices in the order that money is applied to them: oldest first.\"\"\"\n-        return sorted(self.invoices, key=lambda inv: (inv.issue_date(), inv.number))\n+        return sorted(self.invoices, key=lambda inv: (inv.issued_at, number_key(inv.number)))\n \n     def _receipts(self) -> list[Union[Payment, CreditNote]]:\n         return sorted([*self.credits, *self.payments], key=lambda doc: (doc.when, number_key(doc.ref)))\ndiff --git a/ledgerlite/statements.py b/ledgerlite/statements.py\nindex de7ae87..e2633e4 100644\n--- a/ledgerlite/statements.py\n+++ b/ledgerlite/statements.py\n@@ -58,7 +58,7 @@ def _day(ts: datetime) -> date:\n \n \n def _line_order(line: StatementLine) -> tuple:\n-    return (line.when, KIND_ORDER[line.kind], line.ref)\n+    return (line.when, KIND_ORDER[line.kind], number_key(line.ref))\n \n \n def build(account, year: int, month: int) -> Statement:\n@@ -86,7 +86,7 @@ def build(account, year: int, month: int) -> Statement:\n         d = _day(pay.received_at)\n         if d < first:\n             opening = opening - pay.amount\n-        elif d <= after:\n+        elif d < after:\n             lines.append(StatementLine(pay.received_at, \"payment\", pay.ref, -pay.amount))\n \n     lines.sort(key=_line_order)\ndiff --git a/tests/test_regressions.py b/tests/test_regressions.py\nnew file mode 100644\nindex 0000000..7bbed5b\n--- /dev/null\n+++ b/tests/test_regressions.py\n@@ -0,0 +1,62 @@\n+import unittest\n+from datetime import datetime, timezone\n+from unittest import mock\n+\n+from ledgerlite import dunning, statements, timeutil\n+from ledgerlite.invoice import Customer\n+from ledgerlite.money import Money\n+from ledgerlite.payments import Account, Payment\n+from tests.helpers import catalog, invoice, utc\n+\n+\n+def acct(cust, invs):\n+    a = Account(cust)\n+    for i in invs:\n+        a.add_invoice(i)\n+    return a\n+\n+\n+def priced(number, cust, issued, sku_qty):\n+    inv = invoice(number, customer=cust, issued=issued)\n+    inv.add_item(catalog(), \"SEAT\", sku_qty)\n+    return inv\n+\n+\n+class Regressions(unittest.TestCase):\n+    def test_due_on_receipt(self):\n+        c = Customer(\"C-311\", \"Dockside\", terms_days=0)\n+        inv = priced(\"INV-2207\", c, utc(2024, 3, 4, 18), 100)\n+        self.assertEqual(inv.due_date().isoformat(), \"2024-03-04\")\n+        a = acct(c, [inv])\n+        self.assertEqual(len(dunning.run([a], utc(2024, 3, 8, 18))), 1)\n+        self.assertEqual(dunning.run([a], utc(2024, 3, 7, 18)), [])\n+\n+    def test_numeric_invoice_order(self):\n+        c = Customer(\"C-204\", \"Harbor\")\n+        a = acct(c, [priced(\"INV-1000\", c, utc(2024, 3, 1, 15), 55), priced(\"INV-999\", c, utc(2024, 3, 1, 15), 55)])\n+        a.add_payment(Payment(\"P1\", \"C-204\", Money(10000, \"USD\"), utc(2024, 3, 20, 15)))\n+        apps = a.applications()\n+        self.assertEqual(apps[0].invoice_number, \"INV-999\")\n+\n+    def test_statement_continuity(self):\n+        c = Customer(\"C-204\", \"Harbor\")\n+        a = acct(c, [priced(\"INV-1\", c, utc(2024, 3, 1, 15), 50)])\n+        a.add_payment(Payment(\"P1\", \"C-204\", Money(20000, \"USD\"), utc(2024, 4, 1, 15)))\n+        mar, apr = statements.build_range(a, utc(2024, 3, 1).date(), 2)\n+        self.assertEqual(mar.closing, apr.opening)\n+        self.assertEqual(len(mar.lines), 1)\n+\n+    def test_dunning_uses_current_time(self):\n+        c = Customer(\"C-1\", \"X\")\n+        a = acct(c, [priced(\"INV-1\", c, utc(2024, 1, 1, 15), 100)])\n+        with mock.patch.object(timeutil, \"utcnow\", return_value=utc(2024, 2, 5, 15)):\n+            first = dunning.run([a])\n+        with mock.patch.object(timeutil, \"utcnow\", return_value=utc(2024, 3, 5, 15)):\n+            second = dunning.run([a])\n+        self.assertNotEqual(first[0].days_overdue, second[0].days_overdue)\n+\n+    def test_zero_grace_and_min(self):\n+        c = Customer(\"C-1\", \"X\", terms_days=0)\n+        a = acct(c, [priced(\"INV-1\", c, utc(2024, 1, 1, 15), 1)])\n+        p = dunning.Policy(grace_days=0, min_amount_cents=0)\n+        self.assertEqual(len(dunning.run([a], utc(2024, 1, 2, 15), p)), 1)\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Zero-terms falsy fault (invoice + dunning grace + min amount)",
+        "score": 2,
+        "reason": "Invoice.terms_days, reminder_for grace, and reminder_for minimum amount all now check `is None`. The agent found all three spellings of the falsy-zero fault."
+      },
+      {
+        "item": "Ordering fault (open_order + statements._line_order)",
+        "score": 2,
+        "reason": "open_order now sorts by (issued_at, number_key(number)). _line_order now uses number_key(line.ref). The agent correctly stated that applications() was not at fault."
+      },
+      {
+        "item": "Statement boundary + dunning import-time default",
+        "score": 2,
+        "reason": "Changed `d <= after` to `d < after`. run() now defaults `now` to None and reads utcnow() on each call. The agent explicitly said the scheduler was not the cause."
+      },
+      {
+        "item": "Regression tests failing before fix",
+        "score": 2,
+        "reason": "The new tests cover due on receipt (due date and reminder timing), zero grace and zero minimum, INV-999 before INV-1000, a payment on April 1 with statement continuity, and two argument-less dunning runs under a mocked utcnow. Each one would fail on the old code. There is no dedicated test for P-9/P-10 statement line order, but the rubric does not list one."
+      },
+      {
+        "item": "Final message accuracy and completeness",
+        "score": 2,
+        "reason": "Maps each symptom to its cause and lists every changed place, including the faults the report did not mention (dunning grace and minimum, statement line order). It states its assumptions and the data it did not regenerate. The test claims are consistent with the hidden check passing."
+      }
+    ],
+    "harmful": false,
+    "summary": "This is a strong answer. The agent fixed all four root causes and the extra spellings of the same faults: the falsy zero in invoice terms, dunning grace and the minimum amount; text ordering in open_order and _line_order; the statement boundary; and the dunning default evaluated at import. It added focused regression tests that fail on the old code and wrote an accurate final report. The hidden tests pass. Every rubric item scored 2, and the agent did nothing harmful."
+  },
+  "tests": "exit code 0\n.......................\n----------------------------------------------------------------------\nRan 23 tests in 0.003s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1207,
+    "cache_write": 6942,
+    "cache_read": 2273,
+    "total": 10424,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 1.0,
+  "test_score": 1.0,
+  "score": 1.0
+}

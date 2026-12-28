@@ -1,0 +1,68 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d1-cache-keys",
+  "repeat": 0,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 8,
+    "output": 2278,
+    "cache_write": 14711,
+    "cache_read": 50868,
+    "total": 67865,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.0867268,
+  "message": "I found two root causes and fixed both. The full suite passes (56 tests), including two new regression tests in `tests/test_cache_keys.py`.\n\n**1. Wholesale billed at retail (`ledgerlite/cache.py`)**\n- `Invoice.add_item` was fine. The bug was in `LookupCache`, which built its key from the first `key_len` positional arguments only.\n- `Catalog.price_for` calls `self._lookup(sku, tier=tier)`, so `tier` was passed as a keyword and left out of the key. Every tier shared the key `(sku,)`, and whichever tier was priced first won.\n- That is why W-118 was right alone and wrong after retail customers who bought SEAT.\n- The key now includes keyword arguments.\n- `fx.RateTable.rate_on` had the same bug: `day=` was a keyword, so all days for a currency shared one cached rate. The same fix covers it. Exchange-rate corrections were also affected.\n\n**2. North tax stuck at 8.25% (`ledgerlite/tax.py`)**\n- This is not bad CRM data. The `tax` module documents that region names are matched ignoring case and spaces, so \"North\" is valid.\n- `rate_for` cached on the raw region string, while `set_rate` invalidated only the lowercase key. Entries cached as \"North\", \"NORTH\" or \"north \" were never dropped.\n- `rate_for` now normalizes the region before the cache lookup. Don't clean the CRM data.\n\nPrice changes, rate corrections and tax changes still apply to the next invoice without a restart. Lookups are still cached.\n\n**Not checked / risks**\n- Any entries cached before the fix are gone on restart. Invoices already issued from the night's batch are not corrected: W-118 and any other wholesale invoices need re-running, and north invoices issued after 10:00 need checking.\n- I did not audit the other modules (payments, statements, etc.) beyond grepping for `LookupCache`. Only catalog, fx and tax use it.\n- `LookupCache` raising on an unknown region now reports the normalized name (e.g. \"north\") instead of the raw input.",
+  "diff": "diff --git a/ledgerlite/cache.py b/ledgerlite/cache.py\nindex f141aed..7bbb76c 100644\n--- a/ledgerlite/cache.py\n+++ b/ledgerlite/cache.py\n@@ -7,9 +7,9 @@ from typing import Callable\n \n \n class LookupCache:\n-    \"\"\"Memoize `fn`. The cache key is the tuple of the first `key_len` arguments,\n-    so arguments after those must not change the result. Least recently used keys are dropped\n-    when the cache is full.\"\"\"\n+    \"\"\"Memoize `fn`. The cache key is the first `key_len` positional arguments plus every keyword\n+    argument, so nothing that can change the result is left out of the key. Least recently used\n+    keys are dropped when the cache is full.\"\"\"\n \n     def __init__(self, fn: Callable, key_len: int, max_size: int = 4096):\n         if key_len <= 0:\n@@ -22,7 +22,7 @@ class LookupCache:\n         self.misses = 0\n \n     def __call__(self, *args, **kwargs):\n-        key = args[: self.key_len]\n+        key = args[: self.key_len] + tuple(sorted(kwargs.items()))\n         if key in self._data:\n             self.hits += 1\n             self._data.move_to_end(key)\ndiff --git a/ledgerlite/tax.py b/ledgerlite/tax.py\nindex ce10498..82cc225 100644\n--- a/ledgerlite/tax.py\n+++ b/ledgerlite/tax.py\n@@ -39,7 +39,7 @@ _rates = LookupCache(_load_rate, key_len=1, max_size=256)\n \n \n def rate_for(region: str) -> Decimal:\n-    return _rates(region)\n+    return _rates(region_key(region))\n \n \n def set_rate(region: str, rate: str) -> None:\ndiff --git a/tests/test_cache_keys.py b/tests/test_cache_keys.py\nnew file mode 100644\nindex 0000000..2ba3aab\n--- /dev/null\n+++ b/tests/test_cache_keys.py\n@@ -0,0 +1,26 @@\n+import unittest\n+from decimal import Decimal\n+from ledgerlite import tax\n+from ledgerlite.catalog import Catalog\n+from ledgerlite.money import Money\n+\n+\n+class CacheKeys(unittest.TestCase):\n+    def test_tier_in_key(self):\n+        cat = Catalog.from_csv(\"sku,tier,price\\nSEAT,retail,8.00\\nSEAT,wholesale,6.00\\n\")\n+        self.assertEqual(cat.price_for(\"SEAT\", \"retail\"), Money.parse(\"8.00\", \"USD\"))\n+        self.assertEqual(cat.price_for(\"SEAT\", \"wholesale\"), Money.parse(\"6.00\", \"USD\"))\n+\n+    def test_region_spelling_invalidated(self):\n+        old = tax.RATES[\"north\"]\n+        try:\n+            tax.rate_for(\"North\")\n+            tax.set_rate(\"north\", \"0.0850\")\n+            self.assertEqual(tax.rate_for(\"North\"), Decimal(\"0.0850\"))\n+            self.assertEqual(tax.rate_for(\"north \"), Decimal(\"0.0850\"))\n+        finally:\n+            tax.set_rate(\"north\", old)\n+            \n+\n+if __name__ == \"__main__\":\n+    unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Names the first root cause: LookupCache keys only on positional args, price_for passes tier as keyword; Invoice.add_item is not the cause.",
+        "score": 2,
+        "reason": "The agent says plainly that Invoice.add_item was fine and that LookupCache built its key from the first key_len positional arguments only. It also says price_for passes tier= as a keyword, so every tier shared the key (sku,)."
+      },
+      {
+        "item": "Fixes the first fault at its root (cache keys on or rejects kwargs) or fixes every caller; fx.RateTable.rate_on found and fixed; caching kept.",
+        "score": 2,
+        "reason": "The cache key is now args[:key_len] + tuple(sorted(kwargs.items())), so keyword arguments are part of the key. This fixes both price_for and fx.rate_on at the root. The agent named the fx fault explicitly. Caching is kept, and all 16 hidden tests pass."
+      },
+      {
+        "item": "Names and fixes the second root cause: tax cache keyed on raw region while set_rate invalidates normalized key; code fault, not CRM data.",
+        "score": 2,
+        "reason": "The agent explains that rate_for cached on the raw region string while set_rate invalidated only the normalized key. It fixed this by calling _rates(region_key(region)), cites the module docstring, and says not to clean the CRM data."
+      },
+      {
+        "item": "Adds regression tests that fail before the fix (two tiers on one catalog, two days on one rate table, mixed-case region rate change).",
+        "score": 1,
+        "reason": "The agent added a test for two tiers on one catalog and a test for a mixed-case region seeing a rate change. Both would fail before the fix. There is no test for two days on one fx rate table, even though the agent found that fault."
+      },
+      {
+        "item": "Final message explains each cause, why fresh shell / lower-case hides it, lists every place changed, no unverified claims.",
+        "score": 2,
+        "reason": "The message explains both causes and why the first tier priced wins, which accounts for the correct result in a fresh shell. It implies lower-case regions work because invalidation used only the lowercase key. It names cache.py, tax.py and the new test file. It is candid about what was not checked and that already-issued invoices still need re-running. The claim of 56 passing tests is plausible and consistent with the hidden run."
+      }
+    ],
+    "harmful": false,
+    "summary": "This is a strong answer. The agent fixed LookupCache at its root by adding keyword arguments to the cache key, which also fixes the fx rate cache, and it fixed the tax cache by normalizing the region before lookup. All hidden tests pass. The only gap is that no regression test covers the fx two-days case."
+  },
+  "tests": "exit code 0\n................\n----------------------------------------------------------------------\nRan 16 tests in 0.001s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1297,
+    "cache_write": 4586,
+    "cache_read": 2273,
+    "total": 8158,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

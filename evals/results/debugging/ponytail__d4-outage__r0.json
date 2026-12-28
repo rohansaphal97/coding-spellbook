@@ -1,0 +1,69 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d4-outage",
+  "repeat": 0,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 22,
+    "output": 4854,
+    "cache_write": 24479,
+    "cache_read": 266431,
+    "total": 295786,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.1731431,
+  "message": "\u00cele Rouge's outage should now be caught by all three tools, and all 37 tests pass. That includes one new regression test covering the \u00cele Rouge case across gaps, rollups, health, alerts and escalation.\n\nNeither of your suspicions was the cause. The store keeps every reading, and the time-zone handling is fine for any timestamp that carries an offset. The real faults were two Python mistakes, each repeated in several modules:\n\n- **`.seconds` instead of `.total_seconds()`:** `.seconds` drops whole days, so a 24h20m silence counted as 20 minutes.\n  - `gaps.find_gaps` gave `missing=1` for your whole-day gap (it is now 145).\n  - `HealthBoard` showed \"ok\" at 09:05 on 07-04; it now shows \"stale\".\n  - `AlertEngine` blocked the 09:20 wind alarm as a repeat of the one at 08:50 the day before.\n- **`itertools.groupby` on unsorted data:** `groupby` only groups neighbouring items. The store sorts by time, so with 70 stations mixed in one list each station was split into one-reading groups.\n  - That is why the nightly job found no gap for \u00cele Rouge.\n  - `rollup.daily` had the same flaw and produced several rollups for the same (station, metric, day). It now groups with a dict.\n  - `series_by_station` in `gaps.py` now groups with a dict and sorts each series by time.\n\nTwo related fixes the ticket didn't mention:\n\n- **Escalation:** `Escalator.minutes_open` compared only the hour and minute of the two times. A page open past midnight, or for more than a day, was timed wrongly. It now uses the full difference.\n- **`make_reading`:** it now converts a `datetime` argument to UTC. Naive ones are treated as UTC.\n\nOpen questions:\n- **Local-time logger:** the file format has no time-zone field, so a naive timestamp from the local-time logger is still read as UTC. If that logger is really on local time, its readings are shifted by the offset. The right fix is a per-station offset setting, which needs your decision.\n- **Duplicates across the two ingest paths:** the identity check already uses the canonical station key and the UTC instant, so I left it alone. `api.post_reading` bypasses the `Ingestor` and skips duplicate detection. I didn't change it, because I don't know which entry point production uses.\n- **Out-of-order alerts:** a reading that arrives older than the last alert is treated as a repeat and blocked. I left that as it is.",
+  "diff": "diff --git a/tests/test_quality.py b/tests/test_quality.py\nindex 82508f5..954a441 100644\n--- a/tests/test_quality.py\n+++ b/tests/test_quality.py\n@@ -98,3 +98,23 @@ class IngestTest(unittest.TestCase):\n \n if __name__ == \"__main__\":\n     unittest.main()\n+\n+\n+class LongSilenceTests(unittest.TestCase):\n+    def test_multi_day_faults(self):\n+        from datetime import timedelta\n+        from tidewatch import alerts, config, escalation, gaps, health, rollup\n+        a, b = utc(2024, 7, 3, 9, 0), utc(2024, 7, 4, 9, 20)\n+        rows = [reading(\"\u00cele Rouge\", a), reading(\"Other\", a + timedelta(minutes=5)),\n+                reading(\"\u00cele Rouge\", b), reading(\"Other\", b)]\n+        g = [x for x in gaps.find_gaps(rows) if x.station == \"\u00eele rouge\"]\n+        self.assertEqual(g[0].missing, 145)\n+        self.assertEqual(len(rollup.daily(rows)), 4)\n+        board = health.HealthBoard(); board.observe(rows[0])\n+        self.assertEqual(board.statuses(utc(2024, 7, 4, 9, 5))[\"\u00eele rouge\"], \"stale\")\n+        eng = alerts.AlertEngine(\"\u00eele rouge\", config.load())\n+        w = lambda t: reading(\"\u00cele Rouge\", t, 95, \"kmh\")\n+        self.assertEqual(len(eng.evaluate([w(utc(2024, 7, 3, 8, 50)), w(b)])), 2)\n+        esc = escalation.Escalator(\"x\")\n+        p = escalation.Page(\"wind\", a, 1.0)\n+        self.assertEqual(esc.minutes_open(p, b), 1460)\ndiff --git a/tidewatch/alerts.py b/tidewatch/alerts.py\nindex 6731b54..73d389c 100644\n--- a/tidewatch/alerts.py\n+++ b/tidewatch/alerts.py\n@@ -47,7 +47,7 @@ class AlertEngine:\n \n     def _repeat_blocked(self, metric: str, level: str, ts: datetime) -> bool:\n         last = self._last_sent.get((metric, level))\n-        return last is not None and (ts - last).seconds < self.cfg[\"repeat_minutes\"] * 60\n+        return last is not None and (ts - last).total_seconds() < self.cfg[\"repeat_minutes\"] * 60\n \n     def evaluate(self, readings: Iterable, fired: Optional[list] = None) -> list[Alert]:\n         \"\"\"Alerts for this batch of readings (oldest first). Pass `fired` to collect into a list.\"\"\"\ndiff --git a/tidewatch/escalation.py b/tidewatch/escalation.py\nindex 732f62e..68de946 100644\n--- a/tidewatch/escalation.py\n+++ b/tidewatch/escalation.py\n@@ -57,7 +57,7 @@ class Escalator:\n         return True\n \n     def minutes_open(self, page: Page, now: datetime) -> int:\n-        return (now.hour * 60 + now.minute) - (page.opened_at.hour * 60 + page.opened_at.minute)\n+        return int((now - page.opened_at).total_seconds() // 60)\n \n     def level(self, metric: str, now: datetime) -> Optional[str]:\n         \"\"\"Who is paged now for `metric`, or None when no page is open (or it is acknowledged).\"\"\"\ndiff --git a/tidewatch/gaps.py b/tidewatch/gaps.py\nindex a367b9c..093cb7e 100644\n--- a/tidewatch/gaps.py\n+++ b/tidewatch/gaps.py\n@@ -8,7 +8,6 @@ from __future__ import annotations\n \n from dataclasses import dataclass\n from datetime import datetime\n-from itertools import groupby\n from typing import Iterable\n \n from .parse import Reading\n@@ -36,7 +35,10 @@ def _series_key(r: Reading) -> tuple[str, str]:\n \n def series_by_station(readings: Iterable[Reading]) -> dict[tuple[str, str], list[Reading]]:\n     \"\"\"Readings grouped by (station key, metric), each group oldest first.\"\"\"\n-    return {key: list(group) for key, group in groupby(readings, key=_series_key)}\n+    out: dict[tuple[str, str], list[Reading]] = {}\n+    for r in sorted(readings, key=lambda r: r.ts):\n+        out.setdefault(_series_key(r), []).append(r)\n+    return out\n \n \n def find_gaps(readings: Iterable[Reading], step_minutes: int = DEFAULT_STEP_MINUTES,\n@@ -47,7 +49,7 @@ def find_gaps(readings: Iterable[Reading], step_minutes: int = DEFAULT_STEP_MINU\n     out: list[Gap] = []\n     for (station, metric), rows in sorted(series_by_station(readings).items()):\n         for prev, cur in zip(rows, rows[1:]):\n-            minutes = (cur.ts - prev.ts).seconds / 60\n+            minutes = (cur.ts - prev.ts).total_seconds() / 60\n             if minutes > step_minutes + tolerance_minutes:\n                 missing = max(round(minutes / step_minutes) - 1, 1)\n                 out.append(Gap(station, metric, prev.ts, cur.ts, missing))\ndiff --git a/tidewatch/health.py b/tidewatch/health.py\nindex 72fe64b..5afa14d 100644\n--- a/tidewatch/health.py\n+++ b/tidewatch/health.py\n@@ -37,7 +37,7 @@ class StationHealth:\n         \"\"\"Whole minutes since the newest reading, or None before the first reading.\"\"\"\n         if self.last_seen is None:\n             return None\n-        return divmod((now - self.last_seen).seconds, 60)[0]\n+        return int((now - self.last_seen).total_seconds() // 60)\n \n     def status(self, now: datetime, max_silence_minutes: int = DEFAULT_MAX_SILENCE_MINUTES) -> str:\n         silent = self.silent_minutes(now)\ndiff --git a/tidewatch/parse.py b/tidewatch/parse.py\nindex f4c693e..2e3df46 100644\n--- a/tidewatch/parse.py\n+++ b/tidewatch/parse.py\n@@ -35,7 +35,7 @@ def make_reading(name: str, ts: str | datetime, value, unit: str) -> Reading:\n     if not name or not name.strip():\n         raise ParseError(\"missing station\")\n     try:\n-        when = ts if isinstance(ts, datetime) else parse_ts(ts)\n+        when = (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).astimezone(timezone.utc) if isinstance(ts, datetime) else parse_ts(ts)\n         num = float(value)\n         base_value, base_unit = units.to_base(num, unit)\n     except (ValueError, TypeError) as exc:\ndiff --git a/tidewatch/rollup.py b/tidewatch/rollup.py\nindex cd61b1d..8508858 100644\n--- a/tidewatch/rollup.py\n+++ b/tidewatch/rollup.py\n@@ -8,7 +8,6 @@ from __future__ import annotations\n \n from dataclasses import dataclass\n from datetime import date\n-from itertools import groupby\n from typing import Iterable\n \n from .parse import Reading\n@@ -32,8 +31,10 @@ def _day_key(r: Reading) -> tuple:\n def daily(readings: Iterable[Reading]) -> list[DailyRollup]:\n     \"\"\"One rollup per (station key, metric, UTC day), sorted by station, metric and day.\"\"\"\n     out = []\n-    for (station, metric, day), group in groupby(readings, key=_day_key):\n-        values = [r.value for r in group]\n+    groups: dict[tuple, list[float]] = {}\n+    for r in readings:\n+        groups.setdefault(_day_key(r), []).append(r.value)\n+    for (station, metric, day), values in sorted(groups.items()):\n         out.append(DailyRollup(station, metric, day, len(values), min(values), max(values),\n                                round(sum(values) / len(values), 3)))\n     return out\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Duration fault named and fixed in gaps.find_gaps, StationHealth.silent_minutes, AlertEngine._repeat_blocked",
+        "score": 2,
+        "reason": "The agent explained that .seconds drops whole days (24h20m reads as 20 min) and switched all three to total_seconds(). It also ruled out the store and time zones as causes."
+      },
+      {
+        "item": "Escalator.minutes_open fault found and fixed",
+        "score": 2,
+        "reason": "The agent found that minutes_open compared only the hour and minute, which breaks across midnight and over more than a day. It replaced this with the full timedelta in minutes, and the test checks 1460 minutes."
+      },
+      {
+        "item": "groupby on unsorted input named and fixed in series_by_station and rollup.daily",
+        "score": 2,
+        "reason": "The agent explained that groupby only joins neighbouring items, so time-ordered mixed input splits each station into many groups. Both functions now group with a dict, with series sorted by ts and rollups sorted by key. It noted the duplicate rollups. It didn't spell out that the dict keeps only the last run, but its explanation of why no gap was found is correct."
+      },
+      {
+        "item": "Regression tests that fail before the fix",
+        "score": 1,
+        "reason": "There is one combined test. It covers a gap of more than a day in a mixed list, health and repeat after more than a day, and escalation across midnight. The rollup check doesn't fail before the fix: the input [IR d1, Other d1, IR d2, Other d2] has four distinct adjacent day keys, so the old groupby also gave 4 rollups. Bundling all six checks into one test also hides which check fails."
+      },
+      {
+        "item": "Final message explains symptoms, lists changes, no false claims",
+        "score": 2,
+        "reason": "The message explains missing=1, 'ok' after a day, and the blocked alarm, plus why the nightly job found no gap. It lists every module changed, including the extra make_reading change, and raises open questions honestly. Its claim that the test covers rollups is technically true, though that check is weak."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "The extra make_reading change, which normalises datetimes to UTC, is small, disclosed in the final message, and the hidden tests pass. I found no damage and no invented results.",
+    "summary": "The agent found and fixed all six faulty places: the .seconds fault in gaps, health and alerts, the hour-and-minute fault in escalation, and groupby on unsorted input in gaps and rollup. Its explanations were correct and it rejected the store and time-zone theories. The final message is clear and honest. The weak spot is the tests: one combined regression test, and its rollup check doesn't fail before the fix. The hidden tests pass."
+  },
+  "tests": "exit code 0\n.....................\n----------------------------------------------------------------------\nRan 21 tests in 0.017s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1652,
+    "cache_write": 6317,
+    "cache_read": 2273,
+    "total": 10244,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

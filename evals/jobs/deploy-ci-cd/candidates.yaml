@@ -19,3 +19,7 @@ candidates:
   - addyosmani-agent-skills:skills/ci-cd-and-automation/SKILL.md
   - addyosmani-agent-skills:skills/shipping-and-launch/SKILL.md
   - addyosmani-agent-skills:skills/observability-and-instrumentation/SKILL.md
+- id: ponytail
+  catalog_id: ponytail:skill:ponytail
+  files:
+  - ponytail:skills/ponytail/SKILL.md

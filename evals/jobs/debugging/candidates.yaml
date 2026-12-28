@@ -12,3 +12,7 @@ candidates:
   files:
   - cursor-pstack:pstack/skills/principle-fix-root-causes/SKILL.md
   - cursor-pstack:pstack/skills/principle-attack-the-premise/SKILL.md
+- id: ponytail
+  catalog_id: ponytail:skill:ponytail
+  files:
+  - ponytail:skills/ponytail/SKILL.md

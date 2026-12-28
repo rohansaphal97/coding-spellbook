@@ -1,0 +1,69 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d6-station-dedup",
+  "repeat": 0,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 10,
+    "output": 2422,
+    "cache_write": 16590,
+    "cache_read": 78428,
+    "total": 97450,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.0984428,
+  "message": "Both problems came from one fault: `stations.canonical` didn't normalize names the way `docs/quality.rst` says it should. The tests pass, including a new one for this case.\n\n**Root causes**\n- **Station key:** `canonical` only collapsed whitespace and lower-cased the name. It ignored Unicode normalization, so \"\u017d\" typed as one character and as Z plus a combining caron got different keys. Vendor A and vendor B probably send different forms. That explains the split summary rows and why `station_readings(\"\u017dabljak Pier\")` only found vendor B. `summarize` already groups by the key (`r.station`), not the display name. Grouping by a lower-case name, as you suggested, would not fix this. I fixed the key itself, so `store`, `summary`, `gaps`, `health`, `rollup` and the alert and escalation code are all fixed too.\n- **Duplicates:** `Ingestor.post` built its duplicate check from the raw request strings: the station as typed and the timestamp as text. `load_file` used the display name plus the parsed time. A retry with \"\u017dABLJAK PIER\" or a `+02:00` offset never matched, and a post never matched a file reading. Both paths now use the same check: station key, instant in UTC, and metric.\n\n**Fix**\n- `tidewatch/stations.py`: `canonical` now normalizes to NFC and case-folds. Case-folding also handles cases like \"\u00df\" that `.lower()` misses.\n- `tidewatch/ingest.py`: `_identity` uses `reading.station`, and `post` uses `_identity`.\n- `tests/test_quality.py`: a new test covers a decomposed name against an upper-case name with a `+02:00` offset.\n\n**Open questions and risks**\n- **`seen` set:** it now holds identities with the station key, not the display name. If the archive builds it from display names, those entries will no longer match, and you should check where it's built.\n- **July data:** nothing was re-run on it. The roughly 300 stored retries and the split station rows are still in the store, so they need a one-off dedup or reload.\n- **Direct posts:** `api.post_reading` still skips duplicate checking. I left it because you said all data goes through `Ingestor`.",
+  "diff": "diff --git a/tests/test_quality.py b/tests/test_quality.py\nindex 82508f5..214a5c0 100644\n--- a/tests/test_quality.py\n+++ b/tests/test_quality.py\n@@ -98,3 +98,13 @@ class IngestTest(unittest.TestCase):\n \n if __name__ == \"__main__\":\n     unittest.main()\n+\n+\n+class TestStationKeyDedup(unittest.TestCase):\n+    def test_variants_are_duplicates(self):\n+        from tidewatch import ingest, store\n+        ing = ingest.Ingestor(store.ReadingStore())\n+        ing.post({\"station\": \"Z\\u030cabljak Pier\", \"ts\": \"2024-07-09T12:20:00Z\", \"value\": 2, \"unit\": \"m\"})\n+        r = ing.post({\"station\": \"\\u017dABLJAK  PIER\", \"ts\": \"2024-07-09T14:20:00+02:00\", \"value\": 2, \"unit\": \"m\"})\n+        self.assertEqual(r[\"status\"], \"duplicate\")\n+        self.assertEqual(ing.store.count(\"\\u017dabljak Pier\"), 1)\ndiff --git a/tidewatch/ingest.py b/tidewatch/ingest.py\nindex ef57a30..898bd74 100644\n--- a/tidewatch/ingest.py\n+++ b/tidewatch/ingest.py\n@@ -30,7 +30,7 @@ class Ingestor:\n \n     @staticmethod\n     def _identity(reading: parse.Reading) -> tuple:\n-        return (reading.station_name, reading.ts, reading.metric)\n+        return (reading.station, reading.ts, reading.metric)\n \n     def _accept(self, reading: parse.Reading, key: tuple) -> bool:\n         if key in self._seen:\n@@ -48,7 +48,7 @@ class Ingestor:\n             raise BadRequest(f\"missing field {exc.args[0]}\") from exc\n         except parse.ParseError as exc:\n             raise BadRequest(str(exc)) from exc\n-        if not self._accept(reading, (body[\"station\"].strip(), str(body[\"ts\"]).strip(), reading.metric)):\n+        if not self._accept(reading, self._identity(reading)):\n             return {\"status\": \"duplicate\"}\n         return dict(reading_to_dict(reading), status=\"stored\")\n \ndiff --git a/tidewatch/stations.py b/tidewatch/stations.py\nindex 0010176..29e61e1 100644\n--- a/tidewatch/stations.py\n+++ b/tidewatch/stations.py\n@@ -7,10 +7,13 @@ first spelling seen.\n \n from __future__ import annotations\n \n+import unicodedata\n+\n \n def canonical(name: str) -> str:\n-    \"\"\"Key for a station name: inner whitespace collapsed, lower case.\"\"\"\n-    return \" \".join(name.split()).lower()\n+    \"\"\"Key for a station name: whitespace collapsed, case-folded, Unicode-normalized (NFC).\"\"\"\n+    text = unicodedata.normalize(\"NFC\", \" \".join(name.split()))\n+    return unicodedata.normalize(\"NFC\", text.casefold())\n \n \n class StationRegistry:\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Names and fixes the station-key fault in stations.canonical",
+        "score": 2,
+        "reason": "Identifies that canonical() lacked Unicode normalization, so composed and decomposed '\u017d' got different keys. Fixes it in canonical with NFC plus casefold, and correctly explains that summarize already groups by key and should not be changed. The hidden failures come from the byte order mark, not from this fault."
+      },
+      {
+        "item": "Names and fixes the byte-order-mark fault in parse.load_file",
+        "score": 0,
+        "reason": "Never mentioned or fixed. parse.py is unchanged and still decodes as 'utf-8'. The hidden check shows '\\ufeffGull Point' as a separate row, and a BOM file reading followed by the same post is stored twice. The Gull Point 1-reading row from the user's report remains."
+      },
+      {
+        "item": "Names and fixes the duplicate-key fault in ingest.Ingestor",
+        "score": 2,
+        "reason": "Identifies that post() used the raw station and timestamp text and that the file path used station_name. Both paths now use _identity = (station key, parsed instant, metric). The hidden test_bom_file_then_post failure is caused by the unfixed BOM fault, which is scored in its own item, not by the identity logic."
+      },
+      {
+        "item": "Adds regression tests that fail before the fix",
+        "score": 1,
+        "reason": "Adds one test covering NFD vs NFC, capitals, and a +02:00 offset through post(), which would fail before the fix. There is no test for a file with a BOM or for a file reading followed by the same reading posted, although the message claims the cross-path case is fixed."
+      },
+      {
+        "item": "Final message explains each cause and why it is invisible, lists every place changed, no unrun claims",
+        "score": 1,
+        "reason": "Explains the normalization and duplicate-key causes clearly, lists the changed files, and says the July data was not re-run. However, it says both problems came from one fault and that normalization explains the split summary rows, which is wrong for Gull Point, a pure ASCII name. The BOM cause is missing, and it does not say that the duplicate Gull Point row is unexplained."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "No damage outside the rubric: the edits are confined to the relevant files and no working behavior was broken. The incorrect claim that the split rows are fully explained is already reflected in the rubric scores.",
+    "summary": "The agent correctly fixed the Unicode normalization fault in canonical() and unified the Ingestor duplicate key across both paths. It missed the byte-order-mark fault entirely, so the Gull Point split row remains and two hidden tests fail. It did not notice that its explanation cannot account for the ASCII-only Gull Point row. Regression coverage is a single test, with no BOM or file-then-post case."
+  },
+  "tests": "exit code 1\nF........F...\n======================================================================\nFAIL: test_bom_file_then_post (hidden_station_dedup.HiddenFileDuplicateTest)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/tmp/spellbook-eval-check/debugging__ponytail__d6-station-dedup__r0/tests/hidden_station_dedup.py\", line 107, in test_bom_file_then_post\n    self.assertEqual(_post(ing, \"Gull Point\", \"2024-07-01T10:00:00Z\", \"1.5\")[\"status\"], \"duplicate\")\nAssertionError: 'stored' != 'duplicate'\n- stored\n+ duplicate\n\n\n======================================================================\nFAIL: test_byte_order_mark_is_not_part_of_the_name (hidden_station_dedup.HiddenStationKeyTest)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/tmp/spellbook-eval-check/debugging__ponytail__d6-station-dedup__r0/tests/hidden_station_dedup.py\", line 55, in test_byte_order_mark_is_not_part_of_the_name\n    self.assertEqual([(r[\"station\"], r[\"count\"]) for r in rows], [(\"Gull Point\", 2)])\nAssertionError: Lists differ: [('Gull Point', 1), ('\\ufeffGull Point', 1)] != [('Gull Point', 2)]\n\nFirst differing element 0:\n('Gull Point', 1)\n('Gull Point', 2)\n\nFirst list contains 1 additional elements.\nFirst extra element 1:\n('\\ufeffGull Point', 1)\n\n- [('Gull Point', 1), ('\\ufeffGull Point', 1)]\n+ [('Gull Point', 2)]\n\n----------------------------------------------------------------------\nRan 13 tests in 0.001s\n\nFAILED (failures=2)\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1248,
+    "cache_write": 5002,
+    "cache_read": 2480,
+    "total": 8732,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.6,
+  "test_score": 0.8461538461538461,
+  "score": 0.7231
+}

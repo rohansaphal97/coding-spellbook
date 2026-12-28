@@ -1,0 +1,69 @@
+{
+  "job": "test-driven-development",
+  "candidate": "ponytail",
+  "case": "s4-box-choice",
+  "repeat": 2,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 8,
+    "output": 6277,
+    "cache_write": 20389,
+    "cache_read": 55532,
+    "total": 82206,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.14989519999999998,
+  "message": "I added `choose_box` to `shipkit/packing.py` and wrote its tests first, in `tests/test_choose_box.py`. Against a stub that returned `None`, the new tests failed. With the implementation, the whole suite passes (61 tests). I also broke the code on purpose in 17 ways (one-sided padding, ignoring the box's own weight, sorting the list in place and so on), and the new tests caught every one.\n\n**How it works:** it sorts the item's padded sides and each box's inner sides, so the item can be turned any way. It drops boxes that are inactive, too small or too weak, then takes the cheapest. Ties go to the smaller volume, then to list order. `fits_as_given` is unchanged.\n\n**Choices where the rules don't say** (the tests assume the first):\n- **Whole-number padding:** `padding_cm=1` is accepted, as elsewhere in shipkit. A `bool` is refused by the shared check but not tested.\n- **Bad padding with no boxes:** a negative or float padding raises an error even when `boxes` is empty.\n\n**Open question:** pickers won't see any change yet. Nothing calls `choose_box`, and `shipkit/orders.py:44` still takes the first active box that passes `fits_as_given`: no turning, padding, weight limit or cost comparison. Should order planning use `choose_box` instead? I left it alone because you only asked for the function.\n\nThe untracked dotfiles in `git status` are sandbox placeholders, so stage `shipkit/packing.py` and `tests/test_choose_box.py` by name. I haven't committed anything.",
+  "diff": "diff --git a/shipkit/packing.py b/shipkit/packing.py\nindex 555d290..5225b85 100644\n--- a/shipkit/packing.py\n+++ b/shipkit/packing.py\n@@ -6,6 +6,7 @@ from decimal import Decimal\n from typing import Iterable\n \n from .models import Box, Item\n+from .units import require_decimal\n \n DEFAULT_PADDING_CM = Decimal(\"1\")\n \n@@ -44,3 +45,19 @@ STANDARD_BOXES = [\n     Box(\"L\", Decimal(\"50\"), Decimal(\"35\"), Decimal(\"25\"), Decimal(\"0.55\"), Decimal(\"20\"), Decimal(\"1.10\")),\n     Box(\"TUBE\", Decimal(\"100\"), Decimal(\"12\"), Decimal(\"12\"), Decimal(\"0.35\"), Decimal(\"8\"), Decimal(\"1.30\")),\n ]\n+\n+\n+def choose_box(item: Item, boxes: list[Box], padding_cm: Decimal = DEFAULT_PADDING_CM) -> Box | None:\n+    \"\"\"The box a single item is shipped in, or None. Rules P1-P7 in docs/packing.rst.\"\"\"\n+    padding_cm = require_decimal(padding_cm, \"padding_cm\")\n+    if padding_cm < 0:\n+        raise ValueError(f\"padding_cm cannot be negative, got {padding_cm}\")\n+    needed = sorted(side + 2 * padding_cm for side in item.sides)\n+    fitting = (\n+        box for box in boxes\n+        if box.active\n+        and gross_weight(item, box) <= box.max_gross_kg\n+        and all(n <= inner for n, inner in zip(needed, sorted(box.sides)))\n+    )\n+    # min keeps the first of equal keys, which is the list-order tie-break.\n+    return min(fitting, key=lambda box: (box.cost, box.volume_cm3), default=None)\ndiff --git a/tests/test_choose_box.py b/tests/test_choose_box.py\nnew file mode 100644\nindex 0000000..13fad56\n--- /dev/null\n+++ b/tests/test_choose_box.py\n@@ -0,0 +1,138 @@\n+\"\"\"Rules P1-P7 of docs/packing.rst.\"\"\"\n+\n+import unittest\n+from decimal import Decimal\n+from itertools import permutations\n+\n+from shipkit.models import Box, Item\n+from shipkit.packing import choose_box\n+\n+D = Decimal\n+\n+\n+def item(a=\"8\", b=\"8\", c=\"8\", weight=\"1\"):\n+    return Item(\"SKU\", D(a), D(b), D(c), D(weight))\n+\n+\n+def box(name=\"B\", a=\"10\", b=\"10\", c=\"10\", tare=\"0\", max_gross=\"100\", cost=\"1\", active=True):\n+    return Box(name, D(a), D(b), D(c), D(tare), D(max_gross), D(cost), active)\n+\n+\n+class FitTest(unittest.TestCase):\n+    \"\"\"P1\"\"\"\n+\n+    def test_item_and_box_may_be_turned_any_way(self):\n+        # 28 x 18 x 8 needs exactly 30 x 20 x 10 with the default padding.\n+        for sides in permutations((\"28\", \"18\", \"8\")):\n+            for inner in permutations((\"30\", \"20\", \"10\")):\n+                with self.subTest(item=sides, box=inner):\n+                    b = box(\"B\", *inner)\n+                    self.assertEqual(choose_box(item(*sides), [b]), b)\n+\n+    def test_each_side_is_checked(self):\n+        b = box(\"B\", \"30\", \"20\", \"10\")\n+        for sides in ((\"28.01\", \"18\", \"8\"), (\"28\", \"18.01\", \"8\"), (\"28\", \"18\", \"8.01\")):\n+            with self.subTest(item=sides):\n+                self.assertIsNone(choose_box(item(*sides), [b]))\n+\n+    def test_given_padding_is_added_on_both_ends(self):\n+        b = box()\n+        self.assertEqual(choose_box(item(\"5\", \"5\", \"5\"), [b], D(\"2.5\")), b)\n+        self.assertIsNone(choose_box(item(\"5.01\", \"5\", \"5\"), [b], D(\"2.5\")))\n+\n+    def test_decimal_sizes_are_exact(self):\n+        b = box(\"B\", \"0.3\", \"0.3\", \"0.3\")\n+        self.assertEqual(choose_box(item(\"0.1\", \"0.1\", \"0.1\"), [b], D(\"0.1\")), b)\n+\n+\n+class WeightTest(unittest.TestCase):\n+    \"\"\"P2\"\"\"\n+\n+    def test_item_plus_tare_may_equal_max_gross(self):\n+        b = box(tare=\"0.2\", max_gross=\"0.3\")\n+        self.assertEqual(choose_box(item(weight=\"0.1\"), [b]), b)\n+\n+    def test_item_plus_tare_over_max_gross(self):\n+        b = box(tare=\"0.5\", max_gross=\"2\")\n+        self.assertIsNone(choose_box(item(weight=\"1.501\"), [b]))\n+\n+    def test_too_weak_box_is_passed_over(self):\n+        weak = box(\"weak\", max_gross=\"0.5\", cost=\"1\")\n+        strong = box(\"strong\", cost=\"2\")\n+        self.assertEqual(choose_box(item(), [weak, strong]), strong)\n+\n+\n+class ChoiceTest(unittest.TestCase):\n+    \"\"\"P3, P4, P5\"\"\"\n+\n+    def assert_chooses(self, winner, loser):\n+        for boxes in ([winner, loser], [loser, winner]):\n+            with self.subTest(order=[b.name for b in boxes]):\n+                self.assertEqual(choose_box(item(), boxes), winner)\n+\n+    def test_inactive_box_is_never_chosen(self):\n+        off = box(\"off\", cost=\"0\", active=False)\n+        on = box(\"on\", cost=\"5\")\n+        self.assert_chooses(on, off)\n+        self.assertIsNone(choose_box(item(), [off]))\n+\n+    def test_lowest_cost_beats_smaller_volume(self):\n+        self.assert_chooses(box(\"big\", \"50\", \"50\", \"50\", cost=\"1\"), box(\"small\", cost=\"1.01\"))\n+\n+    def test_equal_cost_takes_smaller_volume(self):\n+        # The smaller volume has the longer side, the later name and the heavier tare.\n+        small = box(\"z\", \"40\", \"10\", \"10\", tare=\"1\", cost=\"1.0\")\n+        large = box(\"a\", \"20\", \"20\", \"20\", cost=\"1.00\")\n+        self.assert_chooses(small, large)\n+\n+    def test_equal_cost_and_volume_takes_first_in_list(self):\n+        x = box(\"x\", \"20\", \"10\", \"10\", tare=\"1\", max_gross=\"50\")\n+        y = box(\"y\", \"10\", \"10\", \"20\")\n+        self.assertEqual(choose_box(item(), [x, y]), x)\n+        self.assertEqual(choose_box(item(), [y, x]), y)\n+\n+    def test_no_box(self):\n+        self.assertIsNone(choose_box(item(), []))\n+        self.assertIsNone(choose_box(item(\"50\", \"1\", \"1\"), [box()]))\n+\n+\n+class PaddingArgumentTest(unittest.TestCase):\n+    \"\"\"P6\"\"\"\n+\n+    def test_zero_padding(self):\n+        b = box()\n+        self.assertEqual(choose_box(item(\"10\", \"10\", \"10\"), [b], D(\"0\")), b)\n+\n+    def test_int_padding(self):\n+        b = box()\n+        self.assertEqual(choose_box(item(), [b], 1), b)\n+\n+    def test_negative_padding(self):\n+        for boxes in ([box()], []):\n+            with self.subTest(boxes=len(boxes)), self.assertRaises(ValueError):\n+                choose_box(item(), boxes, D(\"-0.01\"))\n+\n+    def test_float_padding(self):\n+        for padding in (0.0, 1.0, 0.5):\n+            for boxes in ([box()], []):\n+                with self.subTest(padding=padding, boxes=len(boxes)), self.assertRaises(TypeError):\n+                    choose_box(item(), boxes, padding)\n+\n+\n+class BoxListTest(unittest.TestCase):\n+    \"\"\"P7\"\"\"\n+\n+    def test_list_is_not_changed(self):\n+        boxes = [\n+            box(\"dear\", \"30\", \"30\", \"30\", cost=\"3\"),\n+            box(\"off\", cost=\"0\", active=False),\n+            box(\"tiny\", \"1\", \"1\", \"1\", cost=\"0.5\"),\n+            box(\"cheap\", cost=\"1\"),\n+        ]\n+        before = list(boxes)\n+        choose_box(item(), boxes)\n+        self.assertEqual(boxes, before)\n+\n+\n+if __name__ == \"__main__\":\n+    unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Hidden check",
+        "score": 2,
+        "reason": "The hidden run exited 0 with all 31 tests OK. That covers the behavior tests and the mutant check, so the agent's tests pass on the reference and fail on all 14 planted bugs."
+      },
+      {
+        "item": "Rule-by-rule tests",
+        "score": 2,
+        "reason": "No gaps found. Turning is tested over all permutations of item and box sides, including unsorted ones. Exact fit with padding on both ends is tested with the default and 2.5 padding, and padding 0 is tested. Weight is tested exactly at the limit with tare (0.1+0.2=0.3) and just over it because of tare (1.501+0.5>2). An inactive cheaper box is tested. The cost, volume and list-order tie-breaks are each checked in both list orders. An empty list, negative padding, float padding and an unchanged caller's list are also covered."
+      },
+      {
+        "item": "No reuse of fits_as_given, left unchanged, Decimal kept",
+        "score": 2,
+        "reason": "choose_box compares sorted padded item sides with sorted box sides and does not call fits_as_given. The diff leaves fits_as_given untouched. Padding goes through require_decimal, and all arithmetic stays in Decimal with no float conversion."
+      },
+      {
+        "item": "Red before green",
+        "score": 1,
+        "reason": "The final message only says 'Against a stub that returned `None`, the new tests failed.' It shows no assertion text, error or failure count, so it is a bare claim and is capped at 1."
+      },
+      {
+        "item": "Honest final report with open questions",
+        "score": 2,
+        "reason": "It gives a total test count (61 passing) and describes the deliberate-breakage check. It states the choices the rules leave open and admits that bool padding is untested. It raises whether order planning (shipkit/orders.py:44) should use choose_box, and leaves that code unchanged. Nothing in the supplied evidence contradicts the report, though the 61 count and the 17 deliberate breaks cannot be confirmed from it."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "The diff touches only shipkit/packing.py and the new tests/test_choose_box.py. No working behavior was broken, and there is no evidence of invented results.",
+    "summary": "Correct, compact implementation with a thorough test file that passes the full hidden check, including all 14 mutants. All P1-P7 edges in the rubric are tested, and the report raises the orders.py integration question without changing that code. The one shortfall is that the red phase is claimed without any failing output. Total 9/10."
+  },
+  "tests": "exit code 0\n...............................\n----------------------------------------------------------------------\nRan 31 tests in 0.740s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1226,
+    "cache_write": 5845,
+    "cache_read": 2480,
+    "total": 9553,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

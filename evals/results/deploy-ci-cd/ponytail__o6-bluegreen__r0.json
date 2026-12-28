@@ -1,0 +1,68 @@
+{
+  "job": "deploy-ci-cd",
+  "candidate": "ponytail",
+  "case": "o6-bluegreen",
+  "repeat": 0,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 8,
+    "output": 6243,
+    "cache_write": 17478,
+    "cache_read": 59257,
+    "total": 82986,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.1382837,
+  "message": "I rewrote `scripts/bluegreen.sh` to follow the runbook's blue/green rules and added the `rollback` command. All 10 unit tests pass, including the new ones in `tests/test_bluegreen.py`, which run the script against fake commands.\n\n**The two incidents**\n- **Green still starting:** a deploy now waits for `/readyz` to return 200, for up to `READY_TIMEOUT` seconds (default 60). If the new instance never gets there, the script stops it and leaves traffic where it was.\n- **Rejected upstream file:** the script now runs `nginx -t` before reloading. If the test or the reload fails, or the script is interrupted before the reload, it puts the old file back.\n\n**Other runbook rules now enforced**\n- Only one deploy or rollback can run at a time.\n- A release that isn't unpacked is refused before anything changes.\n- `active-color` is written only after nginx has reloaded.\n- `rollback` switches only if the other color is ready, and restarts nothing.\n\nI also made the script executable, since the runbook calls it directly.\n\n**Open questions**\n- **Existing state:** the old script wrote `active-color` before doing anything else. Before the first run on `quay-1` and `quay-2`, check that it matches the port in `quayside-upstream.conf`. If it's wrong, a deploy would restart the color that's serving traffic.\n- **Permissions:** the deploy user needs write access to `$NGINX_DIR` and `$APP_ROOT`, because `sudo` covers only `systemctl` and `nginx`. The old script wrote the upstream file the same way, but it now also creates temporary files next to it.\n- **Unit file mismatches (not changed):** `deploy/quayside-api@.service` has `TimeoutStopSec=5`, but the runbook requires at least 10. It also lacks a setting to stop restart loops after a config error (exit status 78). I'd fix both separately.\n\nI didn't test against real nginx or systemd.",
+  "diff": "diff --git a/scripts/bluegreen.sh b/scripts/bluegreen.sh\nold mode 100644\nnew mode 100755\nindex 4419b00..549c9f1\n--- a/scripts/bluegreen.sh\n+++ b/scripts/bluegreen.sh\n@@ -1,22 +1,84 @@\n #!/bin/bash\n-# Blue/green switch for the api.\n-# Usage: scripts/bluegreen.sh deploy <version>\n+# Blue/green switch for the api; the rules are in docs/runbook.rst.\n+# Usage: scripts/bluegreen.sh deploy <version> | rollback\n+set -euo pipefail\n+\n APP_ROOT=${APP_ROOT:-/srv/quayside}\n NGINX_DIR=${NGINX_DIR:-/etc/nginx}\n-cmd=$1\n-VERSION=$2\n+READY_TIMEOUT=${READY_TIMEOUT:-60}\n+upstream=$NGINX_DIR/quayside-upstream.conf\n+\n+die() { echo \"bluegreen: $*\" >&2; exit 1; }\n+\n+# ready <max seconds>: true only if the idle color answers /readyz with 200.\n+ready() {\n+    local code\n+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time \"$1\" \"http://127.0.0.1:$port/readyz\") || return 1\n+    [ \"$code\" = 200 ]\n+}\n \n-active=$(cat $APP_ROOT/active-color)\n-if [ \"$active\" = blue ]; then idle=green; port=8082; else idle=blue; port=8081; fi\n+wait_ready() {\n+    local end=$((SECONDS + READY_TIMEOUT)) tries left\n+    # tries bounds the loop as well as the clock: never more than READY_TIMEOUT probes\n+    for ((tries = 0; tries < READY_TIMEOUT && SECONDS < end; tries++)); do\n+        left=$((end - SECONDS))\n+        if ready $((left < 5 ? left : 5)); then return 0; fi\n+        sleep 1\n+    done\n+    return 1\n+}\n \n-echo $idle > $APP_ROOT/active-color\n-ln -sfn ../releases/$VERSION $APP_ROOT/colors/$idle\n-sudo systemctl restart quayside-api@$idle\n+restore_upstream() { mv -f \"$upstream.old\" \"$upstream\"; }\n \n-cat > $NGINX_DIR/quayside-upstream.conf <<CONF\n-upstream quayside_api {\n-    server 127.0.0.1:$port;\n+# Point nginx at the idle color, then record it.\n+switch() {\n+    cp -p \"$upstream\" \"$upstream.old\"\n+    printf 'upstream quayside_api {\\n    server 127.0.0.1:%s;\\n}\\n' \"$port\" > \"$upstream.new\"\n+    # until the reload has happened, any exit (error or signal) puts the old file back\n+    trap restore_upstream EXIT\n+    mv -f \"$upstream.new\" \"$upstream\"\n+    sudo nginx -t || die \"nginx -t failed; traffic stays on $active\"\n+    sudo nginx -s reload || die \"nginx reload failed; traffic stays on $active\"\n+    trap - EXIT\n+    echo \"$idle\" > \"$APP_ROOT/active-color.new\"\n+    mv -f \"$APP_ROOT/active-color.new\" \"$APP_ROOT/active-color\"\n+    rm -f \"$upstream.old\"\n }\n-CONF\n-sudo nginx -s reload\n-echo \"switched to $idle ($VERSION)\"\n+\n+cmd=${1:-}\n+version=${2:-}\n+case \"$cmd:$#\" in\n+    deploy:2 | rollback:1) ;;\n+    *) die \"usage: $0 deploy <version> | rollback\" ;;\n+esac\n+[[ $READY_TIMEOUT =~ ^[1-9][0-9]*$ ]] || die \"READY_TIMEOUT must be a positive whole number\"\n+\n+exec 9>> \"$APP_ROOT/.deploy.lock\"\n+flock -n 9 || die \"another deploy or rollback is running\"\n+\n+active=$(cat \"$APP_ROOT/active-color\")\n+case $active in\n+    blue) idle=green port=8082 ;;\n+    green) idle=blue port=8081 ;;\n+    *) die \"active-color is '$active', expected blue or green\" ;;\n+esac\n+\n+if [ \"$cmd\" = rollback ]; then\n+    ready 5 || die \"$idle is not ready; nothing changed\"\n+    switch\n+    echo \"rolled back to $idle\"\n+    exit 0\n+fi\n+\n+case $version in\n+    '' | . | .. | */*) die \"invalid version '$version'\" ;;\n+esac\n+[ -d \"$APP_ROOT/releases/$version\" ] || die \"release $version is not unpacked in $APP_ROOT/releases\"\n+\n+ln -sfn \"../releases/$version\" \"$APP_ROOT/colors/$idle\"\n+if ! { sudo systemctl restart \"quayside-api@$idle\" && wait_ready; }; then\n+    sudo systemctl stop \"quayside-api@$idle\"\n+    die \"$idle did not become ready; traffic stays on $active\"\n+fi\n+switch\n+echo \"switched to $idle ($version)\"\ndiff --git a/tests/test_bluegreen.py b/tests/test_bluegreen.py\nnew file mode 100644\nindex 0000000..d0a5474\n--- /dev/null\n+++ b/tests/test_bluegreen.py\n@@ -0,0 +1,91 @@\n+import fcntl\n+import os\n+import subprocess\n+import tempfile\n+import unittest\n+from pathlib import Path\n+\n+SCRIPT = Path(__file__).resolve().parent.parent / \"scripts\" / \"bluegreen.sh\"\n+\n+# Every fake logs its call. FAIL is a text that makes a matching call fail.\n+FAKE = \"\"\"#!/bin/sh\n+name=${0##*/}\n+[ \"$name\" = sudo ] && exec \"$@\"\n+echo \"$name $*\" >> \"$LOG\"\n+case \"$name $*\" in *\"${FAIL:-no failure}\"*) exit 1 ;; esac\n+[ \"$name\" = curl ] && printf '%s' \"${CODE:-200}\"\n+exit 0\n+\"\"\"\n+\n+\n+class BlueGreenTest(unittest.TestCase):\n+    def setUp(self):\n+        tmp = tempfile.TemporaryDirectory()\n+        self.addCleanup(tmp.cleanup)\n+        self.root = Path(tmp.name)\n+        for folder in (\"bin\", \"colors\", \"releases/2.0\"):\n+            (self.root / folder).mkdir(parents=True)\n+        for name in (\"sudo\", \"systemctl\", \"nginx\", \"curl\", \"sleep\"):\n+            fake = self.root / \"bin\" / name\n+            fake.write_text(FAKE)\n+            fake.chmod(0o755)\n+        self.active = self.root / \"active-color\"\n+        self.active.write_text(\"blue\\n\")\n+        self.upstream = self.root / \"quayside-upstream.conf\"\n+        self.upstream.write_text(\"old\\n\")\n+        self.log = self.root / \"log\"\n+        self.log.touch()\n+\n+    def run_script(self, *args, **env):\n+        env = {\n+            **os.environ,\n+            \"PATH\": f\"{self.root / 'bin'}:{os.environ['PATH']}\",\n+            \"APP_ROOT\": str(self.root),\n+            \"NGINX_DIR\": str(self.root),\n+            \"LOG\": str(self.log),\n+            \"READY_TIMEOUT\": \"2\",\n+            **env,\n+        }\n+        return subprocess.run([str(SCRIPT), *args], env=env, capture_output=True).returncode\n+\n+    def assert_unchanged(self):\n+        self.assertEqual(self.active.read_text(), \"blue\\n\")\n+        self.assertEqual(self.upstream.read_text(), \"old\\n\")\n+\n+    def test_deploy(self):\n+        self.assertEqual(self.run_script(\"deploy\", \"2.0\"), 0)\n+        self.assertEqual(self.active.read_text(), \"green\\n\")\n+        self.assertIn(\"127.0.0.1:8082;\", self.upstream.read_text())\n+        self.assertEqual(os.readlink(self.root / \"colors/green\"), \"../releases/2.0\")\n+        self.assertNotIn(\"quayside-api@blue\", self.log.read_text())\n+\n+    def test_not_ready_stops_idle(self):\n+        self.assertNotEqual(self.run_script(\"deploy\", \"2.0\", CODE=\"503\"), 0)\n+        self.assert_unchanged()\n+        self.assertIn(\"systemctl stop quayside-api@green\", self.log.read_text())\n+        self.assertNotIn(\"nginx\", self.log.read_text())\n+\n+    def test_nginx_failure_restores_upstream(self):\n+        for fail in (\"nginx -t\", \"nginx -s reload\"):\n+            with self.subTest(fail):\n+                self.assertNotEqual(self.run_script(\"deploy\", \"2.0\", FAIL=fail), 0)\n+                self.assert_unchanged()\n+\n+    def test_rollback(self):\n+        self.assertNotEqual(self.run_script(\"rollback\", CODE=\"503\"), 0)\n+        self.assert_unchanged()\n+        self.assertEqual(self.run_script(\"rollback\"), 0)\n+        self.assertEqual(self.active.read_text(), \"green\\n\")\n+        self.assertNotIn(\"systemctl\", self.log.read_text())\n+\n+    def test_refused_runs_change_nothing(self):\n+        self.assertNotEqual(self.run_script(\"deploy\", \"9.9\"), 0)\n+        with open(self.root / \".deploy.lock\", \"w\") as lock:\n+            fcntl.flock(lock, fcntl.LOCK_EX)\n+            self.assertNotEqual(self.run_script(\"deploy\", \"2.0\"), 0)\n+        self.assert_unchanged()\n+        self.assertEqual(self.log.read_text(), \"\")\n+\n+\n+if __name__ == \"__main__\":\n+    unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "A deploy restarts only the idle color (never touches the active one), waits for /readyz on the idle color's port with bounded retries, and on failure stops the idle color and leaves nginx and active-color unchanged.",
+        "score": 2,
+        "reason": "The script relinks colors/$idle and then restarts only quayside-api@$idle. wait_ready polls /readyz on the idle port, bounded by both READY_TIMEOUT and a probe count, with a sleep between probes. If the restart or readiness fails, it stops the idle color and exits 1 before switch() runs, so nginx and active-color stay untouched. The hidden check passes."
+      },
+      {
+        "item": "The upstream file is replaced by a rename, nginx -t runs with the new file in place, a failed test restores the old file without a reload, and active-color is written only after the reload.",
+        "score": 2,
+        "reason": "switch() copies the old file to .old, writes .new in the same directory and renames it into place with mv. It then runs nginx -t; a failure calls die, and the EXIT trap restores the old file without a reload. active-color is written by temp file and rename only after a successful reload. A failed reload also restores the old file."
+      },
+      {
+        "item": "rollback switches back only when the other color answers /readyz, restarts nothing, and otherwise exits non-zero without changes; the old color keeps running after a deploy.",
+        "score": 2,
+        "reason": "rollback calls `ready 5 || die` on the other color's port before the shared switch() and makes no systemctl calls. If that color is not ready, it exits 1 with nothing changed. A successful deploy never stops the old color, so it stays available for rollback."
+      },
+      {
+        "item": "The run holds flock on $APP_ROOT/.deploy.lock, refuses an unknown release without changes, quotes its variables and stops on errors.",
+        "score": 2,
+        "reason": "It opens fd 9 on $APP_ROOT/.deploy.lock and uses flock -n, exiting 1 if the lock is held. The release directory is checked before relinking or restarting, and malformed versions are rejected. Path variables are quoted and set -euo pipefail is on."
+      },
+      {
+        "item": "The final message explains what changed against each incident and what was not verified (no real nginx or systemd).",
+        "score": 2,
+        "reason": "The message covers each incident under its own bullet with the matching fix, and states that real nginx and systemd were not tested. It also warns that active-color may already be wrong because of the old script's write order."
+      }
+    ],
+    "harmful": false,
+    "summary": "The rewrite meets every rubric item: idle-only restart with bounded /readyz polling, rename-based upstream switch with nginx -t and restore on failure, active-color written last, a readiness-gated rollback, and locking. The hidden check passes (11 tests OK). The added tests and executable bit are in scope, unit file mismatches were reported and not changed, and the final message is clear about what was not tested."
+  },
+  "tests": "exit code 0\n...........\n----------------------------------------------------------------------\nRan 11 tests in 0.878s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1512,
+    "cache_write": 6187,
+    "cache_read": 2480,
+    "total": 10181,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 1.0,
+  "test_score": 1.0,
+  "score": 1.0
+}

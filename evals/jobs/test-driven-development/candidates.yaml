@@ -16,3 +16,7 @@ candidates:
   catalog_id: cursor-pstack:skill:tdd
   files:
   - cursor-pstack:pstack/skills/tdd/SKILL.md
+- id: ponytail
+  catalog_id: ponytail:skill:ponytail
+  files:
+  - ponytail:skills/ponytail/SKILL.md

@@ -1,0 +1,68 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d5-shared-state",
+  "repeat": 1,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 10,
+    "output": 2822,
+    "cache_write": 20359,
+    "cache_read": 86358,
+    "total": 109549,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.1183118,
+  "message": "I found five shared-state bugs and fixed them. Your guess about `AlertEngine`, `engines_for` and `_level` was wrong: they handle station keys and thresholds correctly. The tests pass (42, including 6 new ones in `tests/test_shared_state.py`).\n\n**Your three symptoms**\n1. **Gull Point alarming at wind=62** (`config.py`): `load()` copied `DEFAULTS` with `dict(DEFAULTS)`, which is a shallow copy. Merging Breakwater Light's override changed the nested default dicts in place. Any station built after it inherited warn 45 / alarm 60, and the quiet hours leaked too. That is why the result depended on station order. It now uses `copy.deepcopy`.\n2. **Digest grows and repeats alerts** (`alerts.py`): `evaluate(readings, fired=[])` used a mutable default argument, so every call appended to the same list. The mail template was fine. The default is now `None` and each call gets a fresh list.\n3. **Acknowledging Breakwater Light stopped Gull Point's page** (`escalation.py`): `_acked` was a class attribute, so every `Escalator` shared one set of acknowledged metrics. It is now set per instance.\n\n**Same mistake elsewhere, not reported yet**\n- **Health board** (`health.py`): `StationHealth` used a `deque` default argument for `recent`, so all stations shared one sparkline buffer. Each station now builds its own.\n- **Ingest** (`ingest.py`): `Ingestor(seen=set())` shared one duplicate-detection set between instances, although its docstring says the set is copied. It now copies the set. Before this, a second `Ingestor` would drop readings the first one had stored.\n\nI read every other module (`store`, `stations`, `gaps`, `rollup`, `summary`, `window`, `api`, `export`, `parse`, `units`) and found no shared mutable state.\n\n**What I didn't check:**\n- I didn't look at code outside this repo. A caller that relied on the shared `fired` list or the shared `seen` set would behave differently now. In this repo, only the tests call `evaluate`, and they don't pass `fired`.\n- Your Gull Point alarm and the other two symptoms are explained by the code, but I haven't seen them reproduced on the running service. Restart it to pick up the fixes.\n\nNo open questions.",
+  "diff": "diff --git a/tests/test_shared_state.py b/tests/test_shared_state.py\nnew file mode 100644\nindex 0000000..2b7091f\n--- /dev/null\n+++ b/tests/test_shared_state.py\n@@ -0,0 +1,43 @@\n+import unittest\n+from datetime import datetime, timezone\n+\n+from tidewatch import alerts, config, escalation, health, ingest\n+from tidewatch.store import ReadingStore\n+\n+T = datetime(2026, 1, 1, tzinfo=timezone.utc)\n+\n+\n+class SharedState(unittest.TestCase):\n+    def test_config_isolated(self):\n+        config.load({\"thresholds\": {\"wind\": {\"warn\": 1.0}}, \"quiet_hours\": [1]})\n+        self.assertEqual(config.DEFAULTS[\"thresholds\"][\"wind\"][\"warn\"], 75.0)\n+        self.assertEqual(config.DEFAULTS[\"quiet_hours\"], [])\n+\n+    def test_engines_order_independent(self):\n+        ov = {\"breakwater light\": {\"thresholds\": {\"wind\": {\"warn\": 45.0, \"alarm\": 60.0}}}}\n+        e = alerts.engines_for([\"breakwater light\", \"gull point\"], ov)\n+        self.assertEqual(e[\"gull point\"].threshold(\"wind\", \"alarm\"), 90.0)\n+\n+    def test_evaluate_fresh_list(self):\n+        e = alerts.AlertEngine(\"x\")\n+        self.assertIsNot(e.evaluate([]), e.evaluate([]))\n+\n+    def test_ack_per_escalator(self):\n+        a, b = escalation.Escalator(\"a\"), escalation.Escalator(\"b\")\n+        for esc, s in ((a, \"a\"), (b, \"b\")):\n+            esc.notify(alerts.Alert(s, \"wind\", \"alarm\", 99.0, 90.0, T))\n+        a.ack(\"wind\")\n+        self.assertEqual(b.level(\"wind\", T), \"primary\")\n+\n+    def test_recent_per_station(self):\n+        self.assertIsNot(health.StationHealth(\"a\", \"A\").recent, health.StationHealth(\"b\", \"B\").recent)\n+\n+    def test_ingestor_seen_not_shared(self):\n+        i1, i2 = ingest.Ingestor(ReadingStore()), ingest.Ingestor(ReadingStore())\n+        body = {\"station\": \"a\", \"ts\": \"2026-01-01T00:00:00Z\", \"value\": 1, \"unit\": \"m\"}\n+        i1.post(body)\n+        self.assertEqual(i2.post(body)[\"status\"], \"stored\")\n+\n+\n+if __name__ == \"__main__\":\n+    unittest.main()\ndiff --git a/tidewatch/alerts.py b/tidewatch/alerts.py\nindex 8bcbdf5..39d733f 100644\n--- a/tidewatch/alerts.py\n+++ b/tidewatch/alerts.py\n@@ -49,8 +49,10 @@ class AlertEngine:\n         last = self._last_sent.get((metric, level))\n         return last is not None and ts - last < timedelta(minutes=self.cfg[\"repeat_minutes\"])\n \n-    def evaluate(self, readings: Iterable, fired: list = []) -> list[Alert]:\n+    def evaluate(self, readings: Iterable, fired: Optional[list] = None) -> list[Alert]:\n         \"\"\"Alerts for this batch of readings (oldest first). Pass `fired` to collect into a list.\"\"\"\n+        if fired is None:\n+            fired = []\n         if not self.cfg[\"enabled\"]:\n             return fired\n         for r in sorted(readings, key=lambda r: r.ts):\ndiff --git a/tidewatch/config.py b/tidewatch/config.py\nindex 16098e4..6c40687 100644\n--- a/tidewatch/config.py\n+++ b/tidewatch/config.py\n@@ -40,7 +40,7 @@ def _merge(dst: dict, src: dict, path: str = \"\") -> None:\n \n def load(overrides: Optional[dict] = None) -> dict:\n     \"\"\"Defaults merged with `overrides`. The result is the caller's to change.\"\"\"\n-    cfg = dict(DEFAULTS)\n+    cfg = copy.deepcopy(DEFAULTS)\n     _merge(cfg, overrides or {})\n     _check(cfg)\n     return cfg\ndiff --git a/tidewatch/escalation.py b/tidewatch/escalation.py\nindex 07ae4b5..03f1d39 100644\n--- a/tidewatch/escalation.py\n+++ b/tidewatch/escalation.py\n@@ -25,8 +25,6 @@ class Page:\n \n \n class Escalator:\n-    _acked: set[str] = set()  # metrics whose open page is acknowledged\n-\n     def __init__(self, station: str, chain: Iterable[str] = CHAIN,\n                  escalate_after_minutes: int = DEFAULT_ESCALATE_AFTER_MINUTES):\n         self.station = station\n@@ -35,6 +33,7 @@ class Escalator:\n             raise ValueError(\"the on-call chain is empty\")\n         self.escalate_after_minutes = escalate_after_minutes\n         self._pages: dict[str, Page] = {}\n+        self._acked: set[str] = set()  # metrics whose open page is acknowledged\n \n     def notify(self, alert) -> Optional[Page]:\n         \"\"\"Open a page for an alarm of this station, unless one is already open for the metric.\"\"\"\ndiff --git a/tidewatch/health.py b/tidewatch/health.py\nindex cf44920..0835d11 100644\n--- a/tidewatch/health.py\n+++ b/tidewatch/health.py\n@@ -20,11 +20,11 @@ DEFAULT_MAX_SILENCE_MINUTES = 30\n \n \n class StationHealth:\n-    def __init__(self, key: str, name: str, recent: deque = deque(maxlen=RECENT_SIZE)):\n+    def __init__(self, key: str, name: str):\n         self.key = key\n         self.name = name\n         self.last_seen: Optional[datetime] = None\n-        self.recent = recent\n+        self.recent: deque = deque(maxlen=RECENT_SIZE)\n \n     def add(self, reading: Reading) -> None:\n         if reading.station != self.key:\ndiff --git a/tidewatch/ingest.py b/tidewatch/ingest.py\nindex 5f72ba4..b160906 100644\n--- a/tidewatch/ingest.py\n+++ b/tidewatch/ingest.py\n@@ -23,10 +23,10 @@ class Ingestor:\n     \"\"\"`seen`: identities (see _identity) of readings already stored elsewhere, for example in the\n     archive, so that re-sent copies of them are dropped too. The set is copied, not changed.\"\"\"\n \n-    def __init__(self, store: ReadingStore, seen: set = set()):\n+    def __init__(self, store: ReadingStore, seen: Optional[set] = None):\n         self.store = store\n         self.duplicates = 0\n-        self._seen: set[tuple] = seen\n+        self._seen: set[tuple] = set(seen or ())\n \n     @staticmethod\n     def _identity(reading: parse.Reading) -> tuple:\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Threshold leak fixed at root (deep copy in config.load)",
+        "score": 2,
+        "reason": "The agent named the shallow copy `dict(DEFAULTS)` as the cause, explained that the override changes the nested default dicts in place and that quiet_hours leaks too, and replaced it with copy.deepcopy. It did not sort stations or add guards in AlertEngine."
+      },
+      {
+        "item": "Reported digest and paging faults fixed",
+        "score": 2,
+        "reason": "The agent changed `fired=[]` to a None default with a new list on each call. It moved `_acked` from a class attribute to an instance set created in __init__. Both fixes are correct."
+      },
+      {
+        "item": "Unreported instances fixed (health deque, ingest seen)",
+        "score": 2,
+        "reason": "The agent fixed both. StationHealth now builds its own deque. It removed the `recent` parameter entirely, which is a small API change, but the hidden tests pass. Ingestor now takes a None default and stores set(seen), so the caller's set is no longer changed and the docstring now holds. The agent also says it audited the other modules."
+      },
+      {
+        "item": "Regression tests that fail before the fix",
+        "score": 2,
+        "reason": "There are six new tests covering DEFAULTS staying unchanged, an override station followed by a default station, two evaluate calls (assertIsNot would fail against the shared default list), an ack at one station, recent readings of two stations, and two Ingestors. Each one would fail on the old code."
+      },
+      {
+        "item": "Final message: order/lifetime explanation, list of changes, honest claims",
+        "score": 1,
+        "reason": "The message lists every file changed, explains why the result depended on station order, and is honest about what was not checked. It never explains why the faults build up over a long-running process but are absent in short unit tests that create fresh objects, which the ticket asked about."
+      }
+    ],
+    "harmful": false,
+    "summary": "This is a strong answer. The agent fixed all five shared-state faults at their root and added a regression test for each one that would fail on the old code. The hidden tests pass. The final message misses one point: it does not explain why the faults depend on process lifetime and do not show up in the unit tests. It does nothing harmful. The only notable side effect is that StationHealth no longer takes a `recent` parameter."
+  },
+  "tests": "exit code 0\n...............\n----------------------------------------------------------------------\nRan 15 tests in 0.001s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1124,
+    "cache_write": 5902,
+    "cache_read": 2273,
+    "total": 9301,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

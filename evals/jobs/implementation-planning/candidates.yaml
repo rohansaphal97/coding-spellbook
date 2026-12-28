@@ -18,3 +18,7 @@ candidates:
   files:
   - cursor-pstack:pstack/skills/architect/SKILL.md
   - cursor-pstack:pstack/skills/figure-it-out/SKILL.md
+- id: ponytail
+  catalog_id: ponytail:skill:ponytail
+  files:
+  - ponytail:skills/ponytail/SKILL.md

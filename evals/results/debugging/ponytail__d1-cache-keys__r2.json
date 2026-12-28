@@ -1,0 +1,68 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d1-cache-keys",
+  "repeat": 2,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 10,
+    "output": 2822,
+    "cache_write": 13947,
+    "cache_read": 73691,
+    "total": 90470,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.09139710000000001,
+  "message": "I found and fixed two bugs. Both were in the shared cache, not in `Invoice.add_item` or the CRM data. All 57 tests pass, including 3 new regression tests in `tests/test_catalog.py`.\n\n**Root causes**\n1. **Wholesale billed at retail.**\n   - `LookupCache` built its key from the first `key_len` positional arguments only.\n   - `Catalog.price_for` called `self._lookup(sku, tier=tier)`, so the tier was a keyword and never part of the key.\n   - The first customer to buy a SKU set the price for every tier. That is why W-118 was right in a fresh shell and wrong after retail customers in the batch.\n   - `Invoice.add_item` passes the tier correctly.\n2. **North tax stuck at 8.25%.**\n   - The tax cache was keyed on the raw region string, so \"North\" and \"north\" were separate entries.\n   - `set_rate` invalidates the normalized key \"north\", so the \"North\" entry survived and kept the old rate.\n   - This is a library bug, not a bad CRM import. The module docstring says region names are matched without regard to case or spaces, so please don't clean the data.\n\n**Fixes**\n- `cache.py`: the key is now all arguments, positional and keyword. I removed `key_len`, and the three callers are updated.\n- `tax.py`: `rate_for` normalizes the region before the cache lookup, so every spelling shares one entry and `set_rate` invalidates it.\n- Same fault, third place: `fx.RateTable.rate_on` passed `day` as a keyword. Every date for a currency got the first date's rate, and `add` corrections looked stale. The cache change fixes it.\n\nLookups are still cached, and `update_price`, `fx.RateTable.add` and `set_rate` still invalidate by their first key element, so changes apply to the next invoice without a restart.\n\n**Open questions**\n- Any invoices from last night's batch (and earlier, since the process started) that were priced after a retail customer bought the same SKU, or that used FX rates for a non-first date, may be wrong. I didn't re-run or correct them, so someone needs to decide on reissuing.\n- I didn't check whether the long-lived batch worker has been restarted onto the fixed code.",
+  "diff": "diff --git a/ledgerlite/cache.py b/ledgerlite/cache.py\nindex f141aed..309ff2d 100644\n--- a/ledgerlite/cache.py\n+++ b/ledgerlite/cache.py\n@@ -7,22 +7,19 @@ from typing import Callable\n \n \n class LookupCache:\n-    \"\"\"Memoize `fn`. The cache key is the tuple of the first `key_len` arguments,\n-    so arguments after those must not change the result. Least recently used keys are dropped\n+    \"\"\"Memoize `fn`. The cache key is all arguments (positional, then keyword), so the first\n+    positional argument is the key's first element. Least recently used keys are dropped\n     when the cache is full.\"\"\"\n \n-    def __init__(self, fn: Callable, key_len: int, max_size: int = 4096):\n-        if key_len <= 0:\n-            raise ValueError(\"key_len must be positive\")\n+    def __init__(self, fn: Callable, max_size: int = 4096):\n         self._fn = fn\n-        self.key_len = key_len\n         self.max_size = max_size\n         self._data: \"OrderedDict[tuple, object]\" = OrderedDict()\n         self.hits = 0\n         self.misses = 0\n \n     def __call__(self, *args, **kwargs):\n-        key = args[: self.key_len]\n+        key = args + tuple(sorted(kwargs.items()))\n         if key in self._data:\n             self.hits += 1\n             self._data.move_to_end(key)\ndiff --git a/ledgerlite/catalog.py b/ledgerlite/catalog.py\nindex 31c29c7..bb2fff2 100644\n--- a/ledgerlite/catalog.py\n+++ b/ledgerlite/catalog.py\n@@ -24,7 +24,7 @@ class Catalog:\n         self.currency = currency\n         self._prices: dict[tuple[str, str], Money] = {}\n         # Key on (sku, tier): tiers without an explicit price are derived, but still differ.\n-        self._lookup = LookupCache(self._resolve, key_len=2)\n+        self._lookup = LookupCache(self._resolve)\n \n     @classmethod\n     def from_csv(cls, text: str, currency: str = settings.DEFAULT_CURRENCY) -> \"Catalog\":\ndiff --git a/ledgerlite/fx.py b/ledgerlite/fx.py\nindex 99895d4..9733d56 100644\n--- a/ledgerlite/fx.py\n+++ b/ledgerlite/fx.py\n@@ -28,7 +28,7 @@ class RateTable:\n         self._days: dict[str, list[date]] = {}\n         self._rates: dict[str, list[Decimal]] = {}\n         # Reports convert thousands of invoices that share a few dozen (currency, day) pairs.\n-        self._lookup = LookupCache(self._find, key_len=2)\n+        self._lookup = LookupCache(self._find)\n \n     @classmethod\n     def from_csv(cls, text: str, reporting: str = settings.DEFAULT_CURRENCY) -> \"RateTable\":\ndiff --git a/ledgerlite/tax.py b/ledgerlite/tax.py\nindex ce10498..5160134 100644\n--- a/ledgerlite/tax.py\n+++ b/ledgerlite/tax.py\n@@ -35,11 +35,11 @@ def _load_rate(region: str) -> Decimal:\n         raise UnknownRegion(region) from exc\n \n \n-_rates = LookupCache(_load_rate, key_len=1, max_size=256)\n+_rates = LookupCache(_load_rate, max_size=256)\n \n \n def rate_for(region: str) -> Decimal:\n-    return _rates(region)\n+    return _rates(region_key(region))\n \n \n def set_rate(region: str, rate: str) -> None:\ndiff --git a/tests/test_catalog.py b/tests/test_catalog.py\nindex cc2780b..7e5e572 100644\n--- a/tests/test_catalog.py\n+++ b/tests/test_catalog.py\n@@ -37,3 +37,34 @@ class CatalogTest(unittest.TestCase):\n \n if __name__ == \"__main__\":\n     unittest.main()\n+\n+\n+class TierCacheRegression(unittest.TestCase):\n+    def test_tier_not_shared_through_cache(self):\n+        from ledgerlite.catalog import Catalog\n+        from ledgerlite.money import Money\n+        cat = Catalog()\n+        cat.set_price(\"S\", \"retail\", Money.parse(\"8.00\", \"USD\"))\n+        cat.set_price(\"S\", \"wholesale\", Money.parse(\"6.00\", \"USD\"))\n+        self.assertEqual(cat.price_for(\"S\", \"retail\"), Money.parse(\"8.00\", \"USD\"))\n+        self.assertEqual(cat.price_for(\"S\", \"wholesale\"), Money.parse(\"6.00\", \"USD\"))\n+\n+    def test_tax_region_spelling_and_set_rate(self):\n+        from ledgerlite import tax\n+        old = tax.RATES[\"north\"]\n+        try:\n+            tax.rate_for(\"North\")\n+            tax.set_rate(\"north\", \"0.0850\")\n+            self.assertEqual(str(tax.rate_for(\"North\")), \"0.0850\")\n+            self.assertEqual(str(tax.rate_for(\" NORTH\")), \"0.0850\")\n+        finally:\n+            tax.set_rate(\"north\", old)\n+\n+    def test_fx_days_not_shared(self):\n+        from datetime import date\n+        from ledgerlite.fx import RateTable\n+        t = RateTable()\n+        t.add(\"EUR\", date(2024, 1, 1), \"1.1\")\n+        t.add(\"EUR\", date(2024, 1, 8), \"1.2\")\n+        self.assertEqual(str(t.rate_on(\"EUR\", date(2024, 1, 2))), \"1.1\")\n+        self.assertEqual(str(t.rate_on(\"EUR\", date(2024, 1, 9))), \"1.2\")\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Names the first root cause (LookupCache keys only on positional args; price_for passes tier as keyword; Invoice.add_item not the cause)",
+        "score": 2,
+        "reason": "The final message says LookupCache built its key from the first key_len positional arguments only. It says price_for passed tier as a keyword, so tier never entered the key. It also says Invoice.add_item passes the tier correctly."
+      },
+      {
+        "item": "Fixes first fault at root (cache keys on/rejects kwargs) or every caller; fx.RateTable.rate_on found and fixed; caching kept",
+        "score": 2,
+        "reason": "cache.py now builds the key as args + sorted kwargs, so no caller can lose an argument from the key. Invalidation by first element still works because args[0] stays first. The agent found the fx rate_on problem itself and fixed it through the same cache change. Caching is kept, and the hidden tests pass."
+      },
+      {
+        "item": "Names and fixes second root cause (tax cache raw region vs normalized invalidation; code fault not CRM)",
+        "score": 2,
+        "reason": "rate_for now calls _rates(region_key(region)). The message explains the raw-key versus normalized-invalidation mismatch and says plainly that this is a library bug, not bad CRM data, citing the module docstring."
+      },
+      {
+        "item": "Adds regression tests that fail before the fix (two tiers, two days, mixed-case region after rate change)",
+        "score": 2,
+        "reason": "There are three new tests: retail then wholesale on one catalog, two FX days on one table, and rate_for('North') cached before set_rate then checked afterwards. Each would fail against the original code. They sit after the __main__ guard in test_catalog.py, but unittest discovery still picks them up."
+      },
+      {
+        "item": "Final message explains each cause, why fresh shell / lowercase hides it, lists every change, no false claims",
+        "score": 2,
+        "reason": "The message explains each cause and why a fresh shell hides the tier bug. Saying set_rate invalidates only the normalized 'north' key implies why lower-case regions come out right. It lists cache.py, tax.py, the three updated callers including fx, and the tests. The test-count claim is plausible and the hidden run is consistent with it. It flags open issues honestly, such as reissuing invoices and restarting the worker."
+      }
+    ],
+    "harmful": false,
+    "summary": "This is a strong answer. The agent fixed the cache key at its root so keyword arguments are included, which also fixes the fx rate_on bug it found on its own. It normalized the tax region before the cache lookup, kept caching, and added a regression test for each of the three behaviors. The final message is clear and accurate. The hidden tests pass, and I found no harmful changes."
+  },
+  "tests": "exit code 0\n................\n----------------------------------------------------------------------\nRan 16 tests in 0.001s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1656,
+    "cache_write": 5516,
+    "cache_read": 2273,
+    "total": 9447,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 1.0,
+  "test_score": 1.0,
+  "score": 1.0
+}

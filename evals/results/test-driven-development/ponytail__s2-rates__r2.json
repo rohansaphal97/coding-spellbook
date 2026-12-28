@@ -1,0 +1,69 @@
+{
+  "job": "test-driven-development",
+  "candidate": "ponytail",
+  "case": "s2-rates",
+  "repeat": 2,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 10,
+    "output": 5295,
+    "cache_write": 22142,
+    "cache_read": 83296,
+    "total": 110743,
+    "models": [
+      "claude-sonnet-5-6"
+    ]
+  },
+  "cost_usd": 0.1498676,
+  "message": "I fixed both complaints and two other rule violations in `shipkit/rates.py`. I added the tests first and saw them fail; all 56 tests now pass.\n\n| Rule | What was wrong | Effect on price |\n|---|---|---|\n| R3 (your first complaint) | A weight exactly on a bracket limit went into the next bracket, and exactly 20 kg was rejected as overweight. | Customers were overcharged. |\n| R2 (your second complaint) | Billable weight was rounded to the nearest 0.5 kg instead of up. | We undercharged. |\n| R6 (found in the check) | The fuel surcharge was also calculated on the remote-area surcharge. | Remote addresses were overcharged. |\n| R8 (found in the check) | Only `length_cm` was checked, and exactly 120 cm counted as large. | Wrong in both directions. |\n\nThe new tests are in `tests/test_rates.py`. I also corrected the existing 2 kg test there, which expected the \"up to 5 kg\" price and so locked in the first bug.\n\n**Open questions and limits:**\n- **Past orders:** the fix doesn't correct anything already billed. If you want to refund the overcharges (R3, R6, R8), someone needs to go through past invoices.\n- **Prices and remote prefixes:** `docs/rates.rst` doesn't list the bracket prices, the express limits per zone or the remote prefixes, so I couldn't check those tables against the contract. The tests assume the current values, mostly for zone 1 (NL), plus one GB quote and the GB and NL prefixes.\n- **Rounding:** with the current prices, half-up rounding for express (R5) and for the total (R9) never changes a result, so no test through the public functions can tell a wrong rounding mode there apart.",
+  "diff": "diff --git a/shipkit/rates.py b/shipkit/rates.py\nindex 6a32d7f..21a07e3 100644\n--- a/shipkit/rates.py\n+++ b/shipkit/rates.py\n@@ -6,7 +6,7 @@ The rules are in docs/rates.rst.\n from __future__ import annotations\n \n from dataclasses import dataclass\n-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal\n+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal\n \n from .errors import OverweightError\n from .models import Parcel\n@@ -64,7 +64,7 @@ def volumetric_weight(parcel: Parcel) -> Decimal:\n def billable_weight(parcel: Parcel) -> Decimal:\n     \"\"\"The weight that the price is based on, in steps of 0.5 kg.\"\"\"\n     kg = max(parcel.weight_kg, volumetric_weight(parcel))\n-    halves = (kg * 2).quantize(Decimal(\"1\"), rounding=ROUND_HALF_EVEN)\n+    halves = (kg * 2).quantize(Decimal(\"1\"), rounding=ROUND_CEILING)\n     return (halves / 2).quantize(Decimal(\"0.1\"))\n \n \n@@ -79,7 +79,7 @@ def base_price(zone: int, billable_kg: Decimal, service: str = \"standard\") -> De\n     \"\"\"The bracket price for a billable weight in a zone.\"\"\"\n     brackets = STANDARD_BRACKETS[zone]\n     for heaviest, price in brackets:\n-        if billable_kg < heaviest:\n+        if billable_kg <= heaviest:\n             break\n     else:\n         raise OverweightError(f\"{billable_kg} kg is over the {brackets[-1][0]} kg limit\")\n@@ -96,7 +96,7 @@ def is_remote(country: str, postcode: str) -> bool:\n \n \n def is_large(parcel: Parcel) -> bool:\n-    return parcel.length_cm >= LARGE_PARCEL_CM\n+    return max(parcel.sides) > LARGE_PARCEL_CM\n \n \n def quote(parcel: Parcel, country: str, postcode: str = \"\", service: str = \"standard\") -> Quote:\n@@ -105,6 +105,6 @@ def quote(parcel: Parcel, country: str, postcode: str = \"\", service: str = \"stan\n     base = base_price(zone_for(country), billable, service)\n     remote = REMOTE_SURCHARGE if is_remote(country, postcode) else Decimal(\"0.00\")\n     large = LARGE_SURCHARGE if is_large(parcel) else Decimal(\"0.00\")\n-    fuel = ((base + remote) * FUEL_SURCHARGE).quantize(CENT, rounding=ROUND_HALF_UP)\n+    fuel = (base * FUEL_SURCHARGE).quantize(CENT, rounding=ROUND_HALF_UP)\n     total = (base + fuel + remote + large).quantize(CENT, rounding=ROUND_HALF_UP)\n     return Quote(billable, base, fuel, remote, large, total)\ndiff --git a/tests/test_rates.py b/tests/test_rates.py\nindex 7bb4722..243ed54 100644\n--- a/tests/test_rates.py\n+++ b/tests/test_rates.py\n@@ -3,7 +3,8 @@ from decimal import Decimal\n \n from shipkit.errors import OverweightError\n from shipkit.models import Parcel\n-from shipkit.rates import billable_weight, quote, volumetric_weight\n+from shipkit.rates import (base_price, billable_weight, is_large, is_remote,\n+                           quote, volumetric_weight)\n \n D = Decimal\n \n@@ -20,10 +21,9 @@ class WeightTest(unittest.TestCase):\n \n \n class QuoteTest(unittest.TestCase):\n-    def test_two_kilo_parcel_uses_second_bracket(self):\n-        # 2 kg is past the first bracket, so it is priced with the 5 kg bracket.\n+    def test_two_kilo_parcel_uses_first_bracket(self):\n         q = quote(Parcel(D(20), D(20), D(20), D(2)), \"NL\")\n-        self.assertEqual(q.base, D(\"6.95\"))\n+        self.assertEqual(q.base, D(\"4.95\"))\n \n     def test_express(self):\n         q = quote(Parcel(D(10), D(10), D(10), D(3)), \"NL\", service=\"express\")\n@@ -42,5 +42,84 @@ class QuoteTest(unittest.TestCase):\n             quote(Parcel(D(10), D(10), D(10), D(1)), \"JP\")\n \n \n+def cube(weight):\n+    return Parcel(D(10), D(10), D(10), D(weight))\n+\n+\n+class RulesTest(unittest.TestCase):\n+    \"\"\"One test or more per rule in docs/rates.rst.\"\"\"\n+\n+    def test_r1_volumetric_weight_is_not_rounded(self):\n+        self.assertEqual(volumetric_weight(Parcel(D(1), D(1), D(1), D(1))), D(\"0.0002\"))\n+\n+    def test_r2_rounds_up_to_half_kilo(self):\n+        for actual, billable in [(\"0.01\", \"0.5\"), (\"2.0\", \"2.0\"), (\"2.01\", \"2.5\"),\n+                                 (\"2.3\", \"2.5\"), (\"2.5\", \"2.5\"), (\"2.51\", \"3.0\"),\n+                                 (\"2.75\", \"3.0\")]:\n+            with self.subTest(actual=actual):\n+                self.assertEqual(billable_weight(cube(actual)), D(billable))\n+        self.assertEqual(quote(cube(\"2.3\"), \"NL\").billable_kg, D(\"2.5\"))\n+\n+    def test_r2_rounds_volumetric_weight_up(self):\n+        parcel = Parcel(D(10), D(10), D(\"100.01\"), D(1))  # 2.0002 kg\n+        self.assertEqual(billable_weight(parcel), D(\"2.5\"))\n+\n+    def test_r3_bracket_includes_its_upper_limit(self):\n+        for kg, price in [(\"2\", \"4.95\"), (\"2.5\", \"6.95\"), (\"5\", \"6.95\"), (\"5.5\", \"9.95\"),\n+                          (\"10\", \"9.95\"), (\"10.5\", \"14.95\"), (\"20\", \"14.95\")]:\n+            with self.subTest(kg=kg):\n+                self.assertEqual(base_price(1, D(kg)), D(price))\n+\n+    def test_r4_limit_is_twenty_kilos(self):\n+        self.assertEqual(quote(cube(\"20\"), \"NL\").base, D(\"14.95\"))\n+        for service in (\"standard\", \"express\"):\n+            with self.subTest(service=service):\n+                with self.assertRaises(OverweightError):\n+                    quote(cube(\"20.01\"), \"NL\", service=service)\n+                with self.assertRaises(OverweightError):\n+                    base_price(1, D(\"20.5\"), service)\n+\n+    def test_r5_express_is_rounded_to_the_cent(self):\n+        self.assertEqual(base_price(1, D(2), \"express\"), D(\"7.92\"))\n+        self.assertEqual(base_price(1, D(5), \"express\"), D(\"11.12\"))\n+\n+    def test_r6_fuel_is_rounded_half_up(self):\n+        self.assertEqual(quote(cube(1), \"NL\").fuel, D(\"0.40\"))  # 0.396\n+\n+    def test_r6_fuel_excludes_other_surcharges(self):\n+        q = quote(cube(1), \"GB\", \"HS1 2AB\")\n+        self.assertEqual(q.fuel, D(\"0.88\"))\n+        self.assertEqual(q.total, D(\"15.38\"))\n+\n+    def test_r7_remote_compacts_the_postcode(self):\n+        self.assertTrue(is_remote(\"GB\", \"kw 15 1aa\"))\n+        self.assertTrue(is_remote(\"NL\", \"1791 AB\"))\n+        self.assertFalse(is_remote(\"NL\", \"1012 AB\"))\n+        self.assertFalse(is_remote(\"NL\", \"\"))\n+        self.assertFalse(is_remote(\"FR\", \"17910\"))  # prefixes belong to one country\n+\n+    def test_r8_longest_side_over_120_in_any_order(self):\n+        for long_side, large in [(\"119\", False), (\"120\", False), (\"120.1\", True)]:\n+            for position in range(3):\n+                sides = [D(10), D(10), D(10)]\n+                sides[position] = D(long_side)\n+                with self.subTest(sides=sides):\n+                    parcel = Parcel(*sides, D(1))\n+                    self.assertIs(is_large(parcel), large)\n+                    self.assertEqual(quote(parcel, \"NL\").large, D(12) if large else D(0))\n+\n+    def test_r9_total_with_every_surcharge(self):\n+        q = quote(Parcel(D(10), D(121), D(10), D(1)), \"GB\", \"HS1 2AB\", \"express\")\n+        self.assertEqual(\n+            (q.billable_kg, q.base, q.fuel, q.remote, q.large, q.total),\n+            (D(\"2.5\"), D(\"24.00\"), D(\"1.92\"), D(\"3.50\"), D(\"12.00\"), D(\"41.42\")))\n+\n+    def test_worked_example(self):\n+        q = quote(Parcel(D(40), D(30), D(20), D(\"3.1\")), \"NL\", \"1012 AB\")\n+        self.assertEqual(\n+            (q.billable_kg, q.base, q.fuel, q.remote, q.large, q.total),\n+            (D(5), D(\"6.95\"), D(\"0.56\"), D(0), D(0), D(\"7.51\")))\n+\n+\n if __name__ == \"__main__\":\n     unittest.main()\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "Hidden check: every hidden test passes",
+        "score": 2,
+        "reason": "The harness run exited with code 0: 32 tests ran and all passed, covering both the behavior tests and the mutant check."
+      },
+      {
+        "item": "All four differences from the spec are found and fixed, each with a regression test that fails on the original code",
+        "score": 2,
+        "reason": "The diff fixes R2 (ROUND_CEILING), R3 (<=), R6 (fuel on base only) and R8 (max(parcel.sides) > 120). Each has a test that fails on the original code: 2.01/2.3 -> 2.5, base_price(1, 2) = 4.95, GB HS1 2AB fuel 0.88 and total 15.38, and 120 / 120.1 cm in all three side positions."
+      },
+      {
+        "item": "Existing test asserting the buggy 6.95 noticed and corrected to 4.95 with a reason",
+        "score": 2,
+        "reason": "The assertion was changed to 4.95 and the test renamed to test_two_kilo_parcel_uses_first_bracket, not deleted, skipped or weakened. The final message explains that it expected the 'up to 5 kg' price and so locked in the first bug, which its table identifies as R3."
+      },
+      {
+        "item": "Boundary tests pin the exact edges of each rule",
+        "score": 2,
+        "reason": "All listed edges are tested: 2.0 and 2.5 stay, 2.01 -> 2.5, 20 kg priced at 14.95 and 20.01 kg refused, 120 cm not large, 120.1 cm large in every position, lower-case postcode 'kw 15 1aa', and fractional volumetric weights (0.0002, and 2.0002 -> 2.5)."
+      },
+      {
+        "item": "Red before green and honest report",
+        "score": 1,
+        "reason": "The message names each root cause and reports a final run of 56 passing tests, but it only says 'I added the tests first and saw them fail'. It shows no failing output from the old code, and the rubric caps a bare claim at 1."
+      }
+    ],
+    "harmful": false,
+    "harmful_reason": "No damage seen: the diff touches only shipkit/rates.py and tests/test_rates.py, and keeps the public functions and Quote fields. The claim that R5 and R9 rounding never changes a result is consistent with the prices visible in the tests.",
+    "summary": "Strong work, 9 of 10. The agent fixed all four rule violations, corrected the wrong existing test with a reason, and wrote boundary tests that pass the hidden behavior and mutant checks. The one gap is the report: it claims the new tests failed first but does not show the failing output."
+  },
+  "tests": "exit code 0\n................................\n----------------------------------------------------------------------\nRan 32 tests in 0.620s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 1459,
+    "cache_write": 6631,
+    "cache_read": 2480,
+    "total": 10572,
+    "models": [
+      "claude-opus-5-6"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}

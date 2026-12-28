@@ -1,0 +1,68 @@
+{
+  "job": "debugging",
+  "candidate": "ponytail",
+  "case": "d3-business-dates",
+  "repeat": 1,
+  "model": "sonnet",
+  "agent_status": "ok",
+  "agent_tokens": {
+    "input": 12,
+    "output": 3117,
+    "cache_write": 18149,
+    "cache_read": 106963,
+    "total": 128241,
+    "models": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "cost_usd": 0.1144863,
+  "message": "I found and fixed both causes, plus three more places with the same fault. All 55 tests pass (54 existing plus one new regression test).\n\n**Causes**\n1. **Month cut-off (INV-7731 and INV-7732).** `timeutil` computed the Chicago UTC offset once, as of January 2000, and reused it all year. That is CST (UTC\u22126), so every summer timestamp was an hour off. 00:20 CDT on July 1 became 23:20 on June 30. January looked fine because it really is CST. I removed the cached offset and `to_business` now uses `settings.business_tz()` on each call. This also makes a start-up change to `BUSINESS_TZ_NAME` take effect, as `docs/dates.rst` says it should. Shifting the cut-off in `monthly_totals` would have left every other date wrong, so I didn't do that.\n2. **Weekend FX rate (E-88).** `fx.RateTable._find` used `bisect_left`, which finds the next rate on or after the day. A Saturday therefore got Monday's rate. It now uses `bisect_right(...) - 1`, which finds the latest rate on or before the day. A Saturday or Sunday invoice gets Friday's rate (1.0815 in your example).\n3. **`iter_pages`.** It is fine. It doesn't drop or repeat rows.\n\n**Same fault elsewhere**\n- `report.aging` took the UTC date of `as_of`. It now uses the business date.\n- `dunning.run` took the UTC date of \"now\". It now uses the business date.\n- `statements._day` took the UTC date of each document. It now uses the business date, so a 21:00 March 31 payment lands in March.\n\n**Test**\nI added `BusinessDateRegressions` in `tests/test_fx.py`. It checks the July 1 date and the Saturday rate.\n\n**Not checked / risks**\n- Past exports and reports will change for any summer invoice issued in the last hour of the day. Anything already sent to accounting or treasury needs re-issuing.\n- The old code cached the offset for speed, and I dropped that. The cost is a `ZoneInfo` lookup per call, which is cached internally, so I expect it to be small. I didn't profile the nightly batch.\n- Open question: `fx.convert` still raises `NoRate` for a day before the first published rate, which is the existing behaviour. I left it as is.",
+  "diff": "diff --git a/ledgerlite/dunning.py b/ledgerlite/dunning.py\nindex 724e3cf..bbf50b1 100644\n--- a/ledgerlite/dunning.py\n+++ b/ledgerlite/dunning.py\n@@ -80,7 +80,7 @@ def reminder_for(account, today: date, policy: Policy = Policy()) -> Optional[Re\n \n def run(accounts: Iterable, now: Optional[datetime] = None, policy: Policy = Policy()) -> list[Reminder]:\n     \"\"\"Reminders for every account with overdue invoices, as of `now` (default: the current time).\"\"\"\n-    today = (now if now is not None else timeutil.utcnow()).date()\n+    today = timeutil.local_date(now if now is not None else timeutil.utcnow())\n     out = []\n     for account in accounts:\n         reminder = reminder_for(account, today, policy)\ndiff --git a/ledgerlite/fx.py b/ledgerlite/fx.py\nindex 446f38d..1134689 100644\n--- a/ledgerlite/fx.py\n+++ b/ledgerlite/fx.py\n@@ -67,7 +67,7 @@ class RateTable:\n             raise NoRate(f\"no rates for {currency}\")\n         if day < days[0]:\n             raise NoRate(f\"no {currency} rate on or before {day}\")\n-        idx = min(bisect.bisect_left(days, day), len(days) - 1)\n+        idx = bisect.bisect_right(days, day) - 1\n         return self._rates[currency][idx]\n \n     def convert(self, amount: Money, day: date) -> Money:\ndiff --git a/ledgerlite/report.py b/ledgerlite/report.py\nindex 459afb0..5062451 100644\n--- a/ledgerlite/report.py\n+++ b/ledgerlite/report.py\n@@ -75,7 +75,7 @@ def aging_bucket(days_overdue: int) -> str:\n def aging(accounts: Iterable, as_of: datetime) -> \"OrderedDict[str, Money]\":\n     \"\"\"Receivables aging as of the instant `as_of`: the open amount of every invoice, by how many\n     days past its due date it is on the business date of `as_of`.\"\"\"\n-    today = as_of.date()\n+    today = timeutil.local_date(as_of)\n     sums: \"OrderedDict[str, Money]\" = OrderedDict((label, None) for _, label in AGING_BUCKETS)\n     for account in accounts:\n         due = account.balances()\ndiff --git a/ledgerlite/statements.py b/ledgerlite/statements.py\nindex 02781ef..e2633e4 100644\n--- a/ledgerlite/statements.py\n+++ b/ledgerlite/statements.py\n@@ -15,7 +15,7 @@ The closing balance of one month is always the opening balance of the next month\n from __future__ import annotations\n \n from dataclasses import dataclass, field\n-from datetime import date, datetime, timezone\n+from datetime import date, datetime\n \n from . import timeutil\n from .money import Money, total\n@@ -54,7 +54,7 @@ class Statement:\n \n def _day(ts: datetime) -> date:\n     \"\"\"The business date of a document.\"\"\"\n-    return ts.astimezone(timezone.utc).date()\n+    return timeutil.local_date(ts)\n \n \n def _line_order(line: StatementLine) -> tuple:\ndiff --git a/ledgerlite/timeutil.py b/ledgerlite/timeutil.py\nindex 3bc8cfa..e0936fa 100644\n--- a/ledgerlite/timeutil.py\n+++ b/ledgerlite/timeutil.py\n@@ -17,12 +17,8 @@ def ensure_aware(ts: datetime) -> datetime:\n     return ts\n \n \n-# Resolved once: ZoneInfo lookups showed up in the profile of the nightly batch.\n-_BUSINESS_OFFSET = timezone(settings.business_tz().utcoffset(datetime(2000, 1, 1)))\n-\n-\n def to_business(ts: datetime) -> datetime:\n-    return ensure_aware(ts).astimezone(_BUSINESS_OFFSET)\n+    return ensure_aware(ts).astimezone(settings.business_tz())\n \n \n def local_date(ts: datetime) -> date:\ndiff --git a/tests/test_fx.py b/tests/test_fx.py\nindex e12e96a..2469d14 100644\n--- a/tests/test_fx.py\n+++ b/tests/test_fx.py\n@@ -62,3 +62,14 @@ class TaxRateChangeTest(unittest.TestCase):\n \n if __name__ == \"__main__\":\n     unittest.main()\n+\n+\n+class BusinessDateRegressions(unittest.TestCase):\n+    def test_dst_local_date_and_weekend_rate(self):\n+        from datetime import datetime, timezone\n+        from ledgerlite import timeutil\n+        self.assertEqual(timeutil.local_date(datetime(2024, 7, 1, 5, 20, tzinfo=timezone.utc)), date(2024, 7, 1))\n+        t = RateTable()\n+        t.add(\"EUR\", date(2024, 7, 5), \"1.0815\")\n+        t.add(\"EUR\", date(2024, 7, 8), \"1.09\")\n+        self.assertEqual(str(t.rate_on(\"EUR\", date(2024, 7, 6))), \"1.0815\")\n",
+  "judge": {
+    "scores": [
+      {
+        "item": "First root cause: fixed January offset frozen at import in timeutil.to_business; fixed per call with settings.business_tz()",
+        "score": 2,
+        "reason": "The agent removed _BUSINESS_OFFSET and to_business now calls astimezone(settings.business_tz()) on every call. It explained the CST/DST cause and the start-up setting issue, did not shift hours in monthly_totals, and found that iter_pages is fine."
+      },
+      {
+        "item": "Fixes statements._day, dunning.run, report.aging to use timeutil.local_date",
+        "score": 2,
+        "reason": "The diff changes all three to timeutil.local_date(...)."
+      },
+      {
+        "item": "Exchange-rate fault: bisect_left gives next rate; fixed",
+        "score": 2,
+        "reason": "The agent replaced the lookup with bisect_right(days, day) - 1 and explained that a Saturday was getting Monday's rate."
+      },
+      {
+        "item": "Regression tests that fail before the fix for all scenarios",
+        "score": 1,
+        "reason": "The one new test covers the summer just-after-midnight local date and the weekend rate, and both would fail before the fix. There are no tests for the statement evening payment or for dunning/aging late in the evening."
+      },
+      {
+        "item": "Final message explains causes, lists every change, no unverified claims",
+        "score": 2,
+        "reason": "The message explains DST and the frozen offset, the UTC dates and the next-rate lookup, and lists every changed place. The test count and the hidden check are consistent with what it claims. It says plainly that it did not profile the nightly batch."
+      }
+    ],
+    "harmful": false,
+    "summary": "Strong result. The agent fixed every fault in the answer key: to_business now uses the real time zone per call, statements, dunning and aging now use the business date, and the rate lookup now uses bisect_right - 1. It correctly cleared iter_pages and monthly_totals. Its final message is accurate, and the hidden tests pass. The one weak spot is regression testing: the new test covers only the timeutil date and the weekend rate, not statements, dunning or aging."
+  },
+  "tests": "exit code 0\n.................\n----------------------------------------------------------------------\nRan 17 tests in 0.001s\n\nOK\n",
+  "judge_model": "opus",
+  "judge_status": "ok",
+  "judge_tokens": {
+    "input": 2,
+    "output": 911,
+    "cache_write": 5292,
+    "cache_read": 2273,
+    "total": 8478,
+    "models": [
+      "claude-opus-5-5"
+    ]
+  },
+  "rubric_score": 0.9,
+  "test_score": 1.0,
+  "score": 0.95
+}
