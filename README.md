@@ -94,6 +94,10 @@ What the results show:
   scores 0.7 or less. Only 1 of 30 cases did that (s1-postcodes, at 0.60 to 0.65), so that goal was not met.
 - The eval adds the skill text to the system prompt for the full session. In the plugin, the pstack picks run
   only when you call them (for example `/tdd`).
+- Ponytail is the pick for API design and for deploy and CI only because it used the fewest tokens. For API
+  design the gap is small (179k against 192k, 7%; the baseline used 191k) and was not tested for noise. Ponytail
+  scored lower than the baseline on debugging (-0.07 [-0.14, -0.02]). Its description asks Claude to load it on
+  any coding task, debugging included; the eval did not test that automatic loading.
 
 Per-case scores and token counts are in `evals/results/<job>/summary.md`. The runs of the ECC candidates on the
 older ECC commit 6f94c2e are in `evals/results/superseded-ecc-6f94c2e/`. To run the eval yourself, see
