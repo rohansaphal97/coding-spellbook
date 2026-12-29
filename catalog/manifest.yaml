@@ -787,15 +787,15 @@ items:
     model: opus
     access: read
 - id: persona:tech-writer
-  source: everything-claude-code
+  source: addyosmani-agent-skills
   kind: agent
-  upstream: agents/doc-updater.md
+  upstream: skills/documentation-and-adrs/SKILL.md
   dest: agents/persona-tech-writer.md
   job: persona-tech-writer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (ECC doc-updater, 1.2.0: tie, fewest tokens).'
+  reason: 'Live persona sub-agent (can edit). Prompt from the 2026-12-24 persona eval. The 1.2.0 rerun picked ECC doc-updater, but it scored the text at ECC 6f94c2e; this plugin pins ECC 88e768f, whose text adds a Prompt Defense section (it tells the agent not to output scripts unless the task needs them). So the old prompt stays.'
   build: persona
   persona:
     model: haiku
@@ -815,15 +815,15 @@ items:
     model: opus
     access: read
 - id: persona:qa-engineer
-  source: everything-claude-code
+  source: addyosmani-agent-skills
   kind: agent
-  upstream: agents/tdd-guide.md
+  upstream: agents/test-engineer.md
   dest: agents/persona-qa-engineer.md
   job: persona-qa-engineer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (ECC tdd-guide, 1.2.0: tie, fewest tokens).'
+  reason: 'Live persona sub-agent (can edit). Prompt from the 2026-12-24 persona eval. The 1.2.0 rerun picked ECC tdd-guide, but it scored the text at ECC 6f94c2e; this plugin pins ECC 88e768f, whose text adds a Prompt Defense section (it tells the agent not to output scripts unless the task needs them). So the old prompt stays.'
   build: persona
   persona:
     model: sonnet
@@ -909,8 +909,8 @@ items:
   job: persona-devops-engineer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: 'Live persona sub-agent (can edit); takes the deploy-ci-cd pick (ponytail, 1.2.0).'
+  change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added; the upstream prompt text follows unchanged.
+  reason: 'Live persona sub-agent (can edit, but only proposes CI and systemd changes). Its prompt text is the deploy-ci-cd pick (ponytail, 1.2.0: tie, fewest tokens); see evals/results/deploy-ci-cd/summary.md.'
   build: persona
   persona:
     model: sonnet
