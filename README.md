@@ -99,9 +99,10 @@ What the results show:
 - The eval adds the skill text to the system prompt for the full session. In the plugin, the pstack picks run
   only when you call them (for example `/tdd`).
 - Ponytail is the pick for API design and for deploy and CI only because it used the fewest tokens. For API
-  design the gap is small (179k against 192k, 7%; the baseline used 191k) and was not tested for noise. Ponytail
-  scored lower than the baseline on debugging (-0.07 [-0.14, -0.02]). Its description asks Claude to load it on
-  any coding task, debugging included; the eval did not test that automatic loading.
+  design the gap is small (179k against 192k, 7%; the baseline used 191k), and the eval did not test it for
+  noise. Ponytail scored lower than the baseline on debugging (-0.07 [-0.14, -0.02]). Its description asks
+  Claude to load it on any coding task, and its list includes fixing; the eval did not test that automatic
+  loading.
 - Code review and repo audit are new jobs. Each case is a small repository with planted problems; hidden tests
   check that the report names each problem and that no other file changed. In the final runs, all 3 baseline runs
   scored 1.00 on 3 of the 12 cases, and at least one baseline run scored 1.00 on 9 of the 12 cases. So these two

@@ -779,7 +779,7 @@ items:
   changed: true
   change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order upstream,
     upstream_extra.
-  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent; prompt from the 2026-12-24 persona eval. The 1.2.0 rerun picked claude-skills agile-product-owner, but this plugin does not include that source, so the old prompt stays.'
   upstream_extra:
   - skills/spec-driven-development/SKILL.md
   build: persona
@@ -837,7 +837,7 @@ items:
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent; prompt from the 2026-12-24 persona eval. The 1.2.0 rerun picked a private scratch prompt, but it is private and written for team runs, so the old prompt stays.'
   build: persona
   persona:
     model: sonnet
@@ -882,7 +882,7 @@ items:
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent; prompt from the 2026-12-24 persona eval. The 1.2.0 rerun picked claude-skills senior-frontend, but this plugin does not include that source, so the old prompt stays.'
   build: persona
   persona:
     model: sonnet

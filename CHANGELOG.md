@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-29)
 
 - The tie rule has a first step: a candidate with a harmful run loses a tie. No pick changed. `pick()` in
   `evals/stats.py` applies the rule, and each job summary prints the pick and the deciding step.
@@ -20,7 +20,7 @@
   engineer, product manager and researcher picks come from a source that this plugin does not include or from a
   private prompt, and the qa engineer and tech writer picks were scored on an older ECC text than this plugin
   pins. The tie rule never picks the no-skill baseline, so some picks score at or below it (tech writer 0.80
-  against 0.82 in the team eval).
+  against 0.82 in the team eval). The security engineer, maintainer and ML engineer picks did not change.
 
 ## 1.1.0 (2026-12-28)
 
