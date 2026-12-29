@@ -787,15 +787,15 @@ items:
     model: opus
     access: read
 - id: persona:tech-writer
-  source: addyosmani-agent-skills
+  source: everything-claude-code
   kind: agent
-  upstream: skills/documentation-and-adrs/SKILL.md
+  upstream: agents/doc-updater.md
   dest: agents/persona-tech-writer.md
   job: persona-tech-writer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (ECC doc-updater, 1.2.0: tie, fewest tokens).'
   build: persona
   persona:
     model: haiku
@@ -815,15 +815,15 @@ items:
     model: opus
     access: read
 - id: persona:qa-engineer
-  source: addyosmani-agent-skills
+  source: everything-claude-code
   kind: agent
-  upstream: agents/test-engineer.md
+  upstream: agents/tdd-guide.md
   dest: agents/persona-qa-engineer.md
   job: persona-qa-engineer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (ECC tdd-guide, 1.2.0: tie, fewest tokens).'
   build: persona
   persona:
     model: sonnet
@@ -843,18 +843,15 @@ items:
     model: sonnet
     access: read
 - id: persona:software-engineer
-  source: addyosmani-agent-skills
+  source: ponytail
   kind: agent
-  upstream: skills/incremental-implementation/SKILL.md
+  upstream: skills/ponytail/SKILL.md
   dest: agents/persona-software-engineer.md
   job: persona-software-engineer
   status: derived
   changed: true
-  change_reason: Persona header and tool list added; the upstream prompt texts follow unchanged, joined in the order upstream,
-    upstream_extra.
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
-  upstream_extra:
-  - skills/api-and-interface-design/SKILL.md
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (ponytail, 1.2.0: tie, fewest tokens).'
   build: persona
   persona:
     model: sonnet
@@ -893,31 +890,27 @@ items:
 - id: persona:performance-engineer
   source: addyosmani-agent-skills
   kind: agent
-  upstream: skills/performance-optimization/SKILL.md
+  upstream: agents/web-performance-auditor.md
   dest: agents/persona-performance-engineer.md
   job: persona-performance-engineer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (can edit); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent (can edit); prompt picked by the persona eval (Addy web-performance-auditor, 1.2.0: tie, fewest tokens).'
   build: persona
   persona:
     model: sonnet
     access: edit
 - id: persona:devops-engineer
-  source: everything-claude-code
+  source: ponytail
   kind: agent
-  upstream: skills/deployment-patterns/SKILL.md
+  upstream: skills/ponytail/SKILL.md
   dest: agents/persona-devops-engineer.md
   job: persona-devops-engineer
   status: derived
   changed: true
-  change_reason: Persona header, tool list and a propose-only rule for CI workflow and deploy/systemd files added; the upstream
-    prompt texts follow unchanged, joined in the order upstream, upstream_extra.
-  reason: Live persona sub-agent (can edit, but only proposes CI and systemd changes). Its prompt text is the deploy-ci-cd
-    pick (ECC deployment + docker), chosen by the tie rule; see evals/results/deploy-ci-cd/summary.md.
-  upstream_extra:
-  - skills/docker-patterns/SKILL.md
+  change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
+  reason: 'Live persona sub-agent (can edit); takes the deploy-ci-cd pick (ponytail, 1.2.0).'
   build: persona
   persona:
     model: sonnet
@@ -926,15 +919,15 @@ items:
       *.timer). When a task needs such a change, show the user the full proposed file and a short reason, and let the user
       apply it.
 - id: persona:code-reviewer
-  source: everything-claude-code
+  source: ponytail
   kind: agent
-  upstream: agents/code-reviewer.md
+  upstream: skills/ponytail-review/SKILL.md
   dest: agents/persona-code-reviewer.md
   job: persona-code-reviewer
   status: derived
   changed: true
   change_reason: Persona header and tool list added; upstream prompt text follows unchanged.
-  reason: Live persona sub-agent (read-only); prompt picked by the persona eval.
+  reason: 'Live persona sub-agent (read-only); prompt picked by the persona code-review eval (ponytail-review, 1.2.0: best score, fewer false alarms).'
   build: persona
   persona:
     model: sonnet

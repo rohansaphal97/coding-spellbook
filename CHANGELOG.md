@@ -14,6 +14,11 @@
 - Two new job evals: code review and repo audit (6 cases each, 108 runs). Code review: the pick is ponytail
   `ponytail-review` (all candidates tied, fewest tokens); the ECC code-reviewer agent and `/code-review` stay.
   Repo audit: `improve` scored better than the baseline and stays the pick.
+- Six team personas have new prompts, from the persona eval with a one-line baseline arm: software engineer
+  and devops engineer use `ponytail`, code reviewer uses `ponytail-review` (best score, fewer false alarms),
+  qa engineer uses ECC `tdd-guide`, tech writer uses ECC `doc-updater`, and performance engineer uses Addy
+  `web-performance-auditor`. The design engineer, product manager and researcher picks come from a source
+  that this plugin does not include, or from a private prompt, so those three personas do not change.
 
 ## 1.1.0 (2026-12-28)
 
