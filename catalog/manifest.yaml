@@ -741,7 +741,7 @@ items:
   job: codebase-audit
   status: adopted
   changed: false
-  reason: Read-only codebase audit that writes plans for other agents.
+  reason: 'Read-only codebase audit that writes plans for other agents. Repo-audit eval pick (1.2.0): the only candidate better than the no-skill baseline (+0.01 [+0.00, +0.02]); ponytail-audit scored lower. See evals/results/repo-audit/summary.md.'
 - id: ponytail:skill:ponytail-debt
   source: ponytail
   kind: skill
@@ -760,6 +760,15 @@ items:
   status: adopted
   changed: false
   reason: 'Pick of two jobs by the tie rule: api-design and deploy-ci-cd. In both, all candidates tied, no candidate beat the no-skill baseline, and ponytail used the fewest tokens (api-design 179k against 192k for pstack; deploy-ci-cd 113k against 169k for ECC). It scored below the baseline on debugging (-0.07, separable). See evals/results/<job>/summary.md. Note: it mentions a /ponytail command that the plugin does not ship.'
+- id: ponytail:skill:ponytail-review
+  source: ponytail
+  kind: skill
+  upstream: skills/ponytail-review/
+  dest: skills/ponytail-review/
+  job: code-review
+  status: adopted
+  changed: false
+  reason: 'Code-review eval pick by the tie rule (1.2.0): all candidates tied with the no-skill baseline, and it used fewer tokens than the ECC code-reviewer arm (143k against 186k; the baseline used 120k). It only reads and writes a report. The ECC code-reviewer agent and /code-review command stay. See evals/results/code-review/summary.md.'
 - id: persona:product-manager
   source: addyosmani-agent-skills
   kind: agent

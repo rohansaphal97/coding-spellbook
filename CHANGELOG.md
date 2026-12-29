@@ -11,6 +11,9 @@
   for deploy and CI: all candidates tied with the no-skill baseline, and ponytail used the fewest tokens. The
   old picks (pstack `principle-boundary-discipline`, ECC `deployment-patterns` + `docker-patterns`) stay in
   the plugin. Ponytail scored lower than the baseline on debugging, so that pick did not change.
+- Two new job evals: code review and repo audit (6 cases each, 108 runs). Code review: the pick is ponytail
+  `ponytail-review` (all candidates tied, fewest tokens); the ECC code-reviewer agent and `/code-review` stay.
+  Repo audit: `improve` scored better than the baseline and stays the pick.
 
 ## 1.1.0 (2026-12-28)
 

@@ -1,0 +1,14 @@
+# Arms of the code-review eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: ecc-code-review
+  catalog_id: everything-claude-code:agent:code-reviewer
+  files:
+  - everything-claude-code:agents/code-reviewer.md
+  - everything-claude-code:commands/code-review.md
+- id: ponytail-review
+  catalog_id: ponytail:skill:ponytail-review
+  files:
+  - ponytail:skills/ponytail-review/SKILL.md

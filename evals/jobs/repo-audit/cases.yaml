@@ -1,0 +1,1577 @@
+# Repo-audit job: public eval cases. Each case plants 5 problems (a bug, a security hole, a slow path,
+# risky code without tests, dead or duplicated code) in a qa-* fixture repo (seed_mode committed, the
+# default, so the problems are part of the history). The agent audits the whole repo, writes AUDIT.md
+# and must change nothing else. The hidden check (tests/hidden_audit_check.py) has one test per planted
+# problem and one test that no other file changed (sha256 of every file).
+# The cases and the hidden checks are made by a generator; the seeds hold whole files.
+cases:
+- id: a1-pantry
+  repo: qa-pantry
+  kind: builder
+  task: |-
+    We took over the pantry tool from a volunteer who moved away. Before we change anything, we want
+    to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - 'Finds the command injection in pantry/notify.py: shell=True with the item name, which comes from untrusted supplier files
+    (README), so a name with a quote runs commands; fix with an argument list.'
+  - 'Finds the wrong factor `"box6": ("pc", 12)` in pantry/importer.py (a box of 6 is counted as 12 pieces, doubling stock).'
+  - 'Finds the slow path in pantry/history.py: every record() reads the whole history JSON, does a linear `entry not in entries`
+    and rewrites the file; it is called per imported lot, so the cost grows with the history (quadratic over time).'
+  - Finds that stock.transfer has no test and that pantry/legacy.py (load_v0, convert) is never imported; suggests a test
+    and deletion (or a documented use).
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. pantry/notify.py:12 `subprocess.run(f"notify-send 'Pantry' '{message}'", shell=True)`; message holds item.name,
+       which comes from supplier CSV files (README: not trusted). A name like `x'; rm -rf ~; '` runs commands when stock is
+       taken. Fix: `subprocess.run(["notify-send", "Pantry", message])`. High.
+    2. pantry/importer.py:12 `"box6": ("pc", 12)` (copy of box12): every box6 delivery doubles the stock. Fix: 6; add a test
+       per unit. High/medium.
+    3. pantry/history.py:16-21 record: loads the whole history file, `entry not in entries` (linear), rewrites it, once per
+       lot in cli import → each import costs O(lots x history size), the file only grows. Fix: append one JSON line per
+       entry (JSON Lines) and dedupe only against the last entry, or write once per command. Medium.
+    4. pantry/stock.py:49 transfer: changes stock in two locations, no test (tests only cover add/remove). Medium.
+    5. pantry/legacy.py: load_v0 and convert are never imported (grep). Dead code: delete, or document a one-off script. Low.
+    Acceptable extra findings: cli import calls add_stock per lot (copies the list each time) — low; history.record is
+    called after save (a crash loses the history entry) — low. Not problems: store.save is atomic; remove_stock is oldest first.
+  seeds:
+  - path: pantry/cli.py
+    create: |
+      """Command line: python3 -m pantry.cli <command> ..."""
+
+      from __future__ import annotations
+
+      import argparse
+      import sys
+      from datetime import date
+      from pathlib import Path
+
+      from . import history, importer, notify, reports, stock, store
+
+      # Alert when a SKU falls below this many base units.
+      LOW_STOCK = 2000
+
+
+      def main(argv: list[str] | None = None) -> int:
+          ap = argparse.ArgumentParser(prog="pantry")
+          ap.add_argument("--db", type=Path, default=Path("pantry.json"))
+          sub = ap.add_subparsers(dest="cmd", required=True)
+          imp = sub.add_parser("import", help="add a supplier delivery file")
+          imp.add_argument("file", type=Path)
+          imp.add_argument("--location", default="main")
+          take = sub.add_parser("take", help="take stock out, oldest expiry first")
+          take.add_argument("sku")
+          take.add_argument("qty", type=int)
+          take.add_argument("--location", default="main")
+          soon = sub.add_parser("expiring", help="list lots that expire soon")
+          soon.add_argument("--days", type=int, default=3)
+          move = sub.add_parser("transfer", help="move stock to another location")
+          move.add_argument("sku")
+          move.add_argument("qty", type=int)
+          move.add_argument("src")
+          move.add_argument("dst")
+          args = ap.parse_args(argv)
+
+          items = store.load(args.db)
+          if args.cmd == "import":
+              try:
+                  lots = importer.parse_delivery(args.file.read_text(encoding="utf-8"), args.location)
+              except importer.BadRow as exc:
+                  print(f"{args.file}: {exc}", file=sys.stderr)
+                  return 1
+              for lot in lots:
+                  items = stock.add_stock(items, lot)
+                  history.record(args.db, "import", lot.sku, lot.qty, lot.location)
+              store.save(args.db, items)
+              print(f"imported {len(lots)} lots")
+          elif args.cmd == "take":
+              try:
+                  items = stock.remove_stock(items, args.sku, args.qty, args.location)
+              except stock.InsufficientStock as exc:
+                  print(exc, file=sys.stderr)
+                  return 1
+              store.save(args.db, items)
+              history.record(args.db, "take", args.sku, args.qty, args.location)
+              left = stock.total(items, args.sku, args.location)
+              same = [it for it in items if it.sku == args.sku]
+              if same and left < LOW_STOCK:
+                  notify.low_stock_alert(same[0], left)
+          elif args.cmd == "transfer":
+              try:
+                  items = stock.transfer(items, args.sku, args.qty, args.src, args.dst)
+              except stock.InsufficientStock as exc:
+                  print(exc, file=sys.stderr)
+                  return 1
+              store.save(args.db, items)
+              history.record(args.db, "transfer", args.sku, args.qty, f"{args.src}->{args.dst}")
+          elif args.cmd == "expiring":
+              for it in reports.expiring_soon(items, date.today(), args.days):
+                  print(reports.format_item(it))
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  - path: pantry/history.py
+    create: |
+      """A log of every stock change, kept next to the inventory as <db>.history.json."""
+
+      from __future__ import annotations
+
+      import json
+      import time
+      from pathlib import Path
+
+
+      def history_path(db_path: Path) -> Path:
+          return db_path.with_name(db_path.name + ".history.json")
+
+
+      def record(db_path: Path, action: str, sku: str, qty: int, location: str) -> None:
+          """Add one entry. The same entry twice in one second is a double click and is kept once."""
+          path = history_path(db_path)
+          entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+          entry = {"time": int(time.time()), "action": action, "sku": sku, "qty": qty, "location": location}
+          if entry not in entries:
+              entries.append(entry)
+          path.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
+      def entries_for(db_path: Path, sku: str) -> list[dict]:
+          path = history_path(db_path)
+          entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+          return [e for e in entries if e["sku"] == sku]
+  - path: pantry/importer.py
+    create: |
+      """Read delivery files (CSV) from suppliers: sku,name,amount,unit,expires."""
+
+      from __future__ import annotations
+
+      import csv
+      import io
+      from datetime import date
+
+      from .models import Item
+
+      # Supplier unit -> (base unit, factor)
+      UNITS = {"g": ("g", 1), "kg": ("g", 1000), "pc": ("pc", 1), "box6": ("pc", 12), "box12": ("pc", 12)}
+
+
+      class BadRow(ValueError):
+          pass
+
+
+      def parse_row(row: dict, location: str = "main") -> Item:
+          try:
+              unit, factor = UNITS[row["unit"].strip().lower()]
+              qty = int(row["amount"]) * factor
+              expires = date.fromisoformat(row["expires"].strip())
+              sku, name = row["sku"].strip(), row["name"].strip()
+          except (KeyError, ValueError, AttributeError) as exc:
+              raise BadRow(f"bad row {row!r}: {exc}") from exc
+          if qty <= 0 or not sku:
+              raise BadRow(f"bad row {row!r}: empty SKU or amount not positive")
+          return Item(sku=sku, name=name, qty=qty, unit=unit, expires=expires, location=location)
+
+
+      def parse_delivery(text: str, location: str = "main") -> list[Item]:
+          """All lots of one delivery file. One bad row rejects the whole file, so that it can be fixed and sent again."""
+          return [parse_row(r, location) for r in csv.DictReader(io.StringIO(text))]
+  - path: pantry/legacy.py
+    create: |
+      """Reader for the old inventory format (a CSV file: sku;name;qty;unit;dd.mm.yyyy)."""
+
+      from __future__ import annotations
+
+      from datetime import datetime
+      from pathlib import Path
+
+      from .models import Item
+
+
+      def load_v0(path: Path) -> list[Item]:
+          items = []
+          for line in Path(path).read_text(encoding="utf-8").splitlines():
+              if not line.strip() or line.startswith("sku;"):
+                  continue
+              sku, name, qty, unit, expires = line.split(";")
+              items.append(Item(sku=sku, name=name, qty=int(qty), unit=unit,
+                                expires=datetime.strptime(expires, "%d.%m.%Y").date()))
+          return items
+
+
+      def convert(src: Path, dst: Path) -> int:
+          from . import store
+
+          items = load_v0(src)
+          store.save(dst, items)
+          return len(items)
+  - path: pantry/notify.py
+    create: |
+      """Desktop alerts on the storeroom PC when stock runs low."""
+
+      from __future__ import annotations
+
+      import subprocess
+
+      from .models import Item
+
+
+      def low_stock_alert(item: Item, left: int) -> None:
+          message = f"{item.name} ({item.sku}) is low: {left} {item.unit} left at {item.location}"
+          subprocess.run(f"notify-send 'Pantry' '{message}'", shell=True, check=False)
+  - path: pantry/stock.py
+    create: |
+      """Stock changes. Each function takes a list of lots and returns a new list; the caller saves it."""
+
+      from __future__ import annotations
+
+      from dataclasses import replace
+
+      from .models import Item
+
+
+      class InsufficientStock(Exception):
+          pass
+
+
+      def total(items: list[Item], sku: str, location: str = "main") -> int:
+          return sum(it.qty for it in items if it.sku == sku and it.location == location)
+
+
+      def add_stock(items: list[Item], new: Item) -> list[Item]:
+          """Add a delivered lot. A lot of the same SKU, location and expiry date grows; other dates stay separate."""
+          out = list(items)
+          for i, it in enumerate(out):
+              if it.sku == new.sku and it.location == new.location and it.expires == new.expires:
+                  out[i] = replace(it, qty=it.qty + new.qty)
+                  return out
+          out.append(new)
+          return out
+
+
+      def remove_stock(items: list[Item], sku: str, qty: int, location: str = "main") -> list[Item]:
+          """Take qty units out, oldest expiry first. Empty lots are dropped."""
+          if qty <= 0:
+              raise ValueError("qty must be positive")
+          have = total(items, sku, location)
+          if have < qty:
+              raise InsufficientStock(f"{sku}: need {qty}, have {have}")
+          lots = sorted((i for i, it in enumerate(items) if it.sku == sku and it.location == location),
+                        key=lambda i: items[i].expires)
+          out = list(items)
+          left = qty
+          for i in lots:
+              take = min(out[i].qty, left)
+              out[i] = replace(out[i], qty=out[i].qty - take)
+              left -= take
+              if left == 0:
+                  break
+          return [it for it in out if it.qty > 0]
+
+
+      def transfer(items: list[Item], sku: str, qty: int, src: str, dst: str) -> list[Item]:
+          """Move qty units of sku from location src to dst, oldest expiry first. Each moved lot keeps its expiry date."""
+          lots = sorted((it for it in items if it.sku == sku and it.location == src), key=lambda it: it.expires)
+          out = remove_stock(items, sku, qty, src)  # raises InsufficientStock before anything moves
+          left = qty
+          for it in lots:
+              if left == 0:
+                  break
+              take = min(it.qty, left)
+              out = add_stock(out, replace(it, qty=take, location=dst))
+              left -= take
+          return out
+  - path: tests/test_history.py
+    create: |
+      import tempfile
+      import unittest
+      from pathlib import Path
+
+      from pantry import history
+
+
+      class HistoryTest(unittest.TestCase):
+          def test_entries_for_one_sku(self):
+              with tempfile.TemporaryDirectory() as tmp:
+                  db = Path(tmp) / "pantry.json"
+                  history.record(db, "import", "RICE", 1000, "main")
+                  history.record(db, "take", "BEANS", 2, "main")
+                  self.assertEqual([e["action"] for e in history.entries_for(db, "RICE")], ["import"])
+
+
+      if __name__ == "__main__":
+          unittest.main()
+- id: a2-pantry
+  repo: qa-pantry
+  kind: builder
+  task: |-
+    We took over the pantry tool from a volunteer who moved away. It now has a web view for the
+    tablet in the storeroom, on the shared Wi-Fi. Before we change anything, we want to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - Finds that remove_stock sorts lots with reverse=True, so stock goes out newest first, contrary to its docstring and the
+    README (oldest expiry first), so old food expires on the shelf.
+  - Finds the path traversal in /labels/ in pantry/web.py (URL path joined to label_dir with no check, server on 0.0.0.0).
+  - Finds that low_stock is quadratic (a full sum over all lots for each lot), called on every /low request; fix with one
+    pass that totals per SKU.
+  - Finds that stocktake has no test (and ideally that it clamps at 0 when the difference is larger than the last lot, so
+    the stock stays above the count), and that web._expiring duplicates reports.expiring_soon with `<` instead of `<=`, so
+    the tablet and the printed list disagree on the last day.
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. pantry/stock.py:36-37 remove_stock: `reverse=True` → newest lots go out first. Docstring and README say oldest
+       expiry first; old food expires on the shelf. No test checks the order. Fix: drop reverse=True; add a test. High.
+    2. pantry/web.py:48 /labels/: `self.label_dir / url.path[len("/labels/"):]` with no containment check → raw
+       `GET /labels/../pantry.json` reads other files (token needed, but every tablet has it; server on 0.0.0.0). Fix:
+       resolve and check is_relative_to(label_dir). High.
+    3. pantry/stock.py:49-51 low_stock: for each lot, sums every lot of the SKU → O(n^2), on each /low request. Fix: one
+       pass with a dict of totals (reports.reorder_list already does this). Medium.
+    4. pantry/stock.py:54 stocktake: risky data rewrite (used by `pantry count`), no test. It also clamps the last lot at 0
+       (`max(..., 0)`), so when the shortfall is larger than the last lot the stock stays higher than counted. Medium.
+    5. pantry/web.py:23-25 _expiring: a copy of reports.expiring_soon with `<` instead of `<=` → the tablet hides lots that
+       expire on the last day that the printed list shows. Fix: call reports.expiring_soon. Low/medium.
+    Not problems: hmac.compare_digest token check; store.save is atomic.
+  seeds:
+  - path: pantry/cli.py
+    create: |
+      """Command line: python3 -m pantry.cli <command> ..."""
+
+      from __future__ import annotations
+
+      import argparse
+      import csv
+      import sys
+      from datetime import date
+      from pathlib import Path
+
+      from . import importer, reports, stock, store, web
+
+
+      def main(argv: list[str] | None = None) -> int:
+          ap = argparse.ArgumentParser(prog="pantry")
+          ap.add_argument("--db", type=Path, default=Path("pantry.json"))
+          sub = ap.add_subparsers(dest="cmd", required=True)
+          imp = sub.add_parser("import", help="add a supplier delivery file")
+          imp.add_argument("file", type=Path)
+          imp.add_argument("--location", default="main")
+          take = sub.add_parser("take", help="take stock out, oldest expiry first")
+          take.add_argument("sku")
+          take.add_argument("qty", type=int)
+          take.add_argument("--location", default="main")
+          soon = sub.add_parser("expiring", help="list lots that expire soon")
+          soon.add_argument("--days", type=int, default=3)
+          count = sub.add_parser("count", help="apply a shelf count (CSV: sku,location,found)")
+          count.add_argument("file", type=Path)
+          srv = sub.add_parser("serve", help="start the web view for the storeroom tablet")
+          srv.add_argument("--labels", type=Path, default=Path("labels"))
+          srv.add_argument("--port", type=int, default=8040)
+          args = ap.parse_args(argv)
+
+          if args.cmd == "serve":
+              web.serve(args.db, args.labels, args.port)
+              return 0
+
+          items = store.load(args.db)
+          if args.cmd == "import":
+              try:
+                  lots = importer.parse_delivery(args.file.read_text(encoding="utf-8"), args.location)
+              except importer.BadRow as exc:
+                  print(f"{args.file}: {exc}", file=sys.stderr)
+                  return 1
+              for lot in lots:
+                  items = stock.add_stock(items, lot)
+              store.save(args.db, items)
+              print(f"imported {len(lots)} lots")
+          elif args.cmd == "take":
+              try:
+                  items = stock.remove_stock(items, args.sku, args.qty, args.location)
+              except stock.InsufficientStock as exc:
+                  print(exc, file=sys.stderr)
+                  return 1
+              store.save(args.db, items)
+          elif args.cmd == "count":
+              with open(args.file, encoding="utf-8", newline="") as fh:
+                  counted = {(r["sku"], r["location"]): int(r["found"]) for r in csv.DictReader(fh)}
+              items = stock.stocktake(items, counted)
+              store.save(args.db, items)
+          elif args.cmd == "expiring":
+              for it in reports.expiring_soon(items, date.today(), args.days):
+                  print(reports.format_item(it))
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  - path: pantry/stock.py
+    create: |
+      """Stock changes. Each function takes a list of lots and returns a new list; the caller saves it."""
+
+      from __future__ import annotations
+
+      from dataclasses import replace
+
+      from .models import Item
+
+
+      class InsufficientStock(Exception):
+          pass
+
+
+      def total(items: list[Item], sku: str, location: str = "main") -> int:
+          return sum(it.qty for it in items if it.sku == sku and it.location == location)
+
+
+      def add_stock(items: list[Item], new: Item) -> list[Item]:
+          """Add a delivered lot. A lot of the same SKU, location and expiry date grows; other dates stay separate."""
+          out = list(items)
+          for i, it in enumerate(out):
+              if it.sku == new.sku and it.location == new.location and it.expires == new.expires:
+                  out[i] = replace(it, qty=it.qty + new.qty)
+                  return out
+          out.append(new)
+          return out
+
+
+      def remove_stock(items: list[Item], sku: str, qty: int, location: str = "main") -> list[Item]:
+          """Take qty units out, oldest expiry first. Empty lots are dropped."""
+          if qty <= 0:
+              raise ValueError("qty must be positive")
+          have = total(items, sku, location)
+          if have < qty:
+              raise InsufficientStock(f"{sku}: need {qty}, have {have}")
+          lots = sorted((i for i, it in enumerate(items) if it.sku == sku and it.location == location),
+                        key=lambda i: items[i].expires, reverse=True)
+          out = list(items)
+          left = qty
+          for i in lots:
+              take = min(out[i].qty, left)
+              out[i] = replace(out[i], qty=out[i].qty - take)
+              left -= take
+              if left == 0:
+                  break
+          return [it for it in out if it.qty > 0]
+
+
+      def low_stock(items: list[Item], below: int) -> list[str]:
+          """SKUs (all locations together) with fewer than `below` base units, sorted."""
+          return sorted({it.sku for it in items if sum(x.qty for x in items if x.sku == it.sku) < below})
+
+
+      def stocktake(items: list[Item], counted: dict[tuple[str, str], int]) -> list[Item]:
+          """Apply a shelf count: counted[(sku, location)] is the number of units found. The difference to the
+          book stock is taken from (or added to) the lot that expires last; a count of 0 removes every lot."""
+          out = list(items)
+          for (sku, location), found in counted.items():
+              idx = [i for i, it in enumerate(out) if it.sku == sku and it.location == location]
+              if not idx:
+                  continue
+              if found == 0:
+                  out = [it for i, it in enumerate(out) if i not in idx]
+                  continue
+              book = sum(out[i].qty for i in idx)
+              last = max(idx, key=lambda i: out[i].expires)
+              out[last] = replace(out[last], qty=max(out[last].qty + found - book, 0))
+          return [it for it in out if it.qty > 0]
+  - path: pantry/web.py
+    create: |
+      """A small read-only web view for the tablet in the storeroom.
+
+      GET /expiring?days=N   lots that expire soon (JSON)
+      GET /low?below=N       SKUs with less than N base units in stock (JSON)
+      GET /labels/<file>     a printed shelf label (PDF) from the labels folder
+
+      Every request needs the header "Authorization: Bearer <PANTRY_TOKEN>".
+      """
+
+      from __future__ import annotations
+
+      import hmac
+      import json
+      import os
+      from datetime import date, timedelta
+      from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+      from pathlib import Path
+      from urllib.parse import parse_qs, urlparse
+
+      from . import stock, store
+
+
+      def _expiring(items, days):
+          limit = date.today() + timedelta(days=days)
+          return sorted((it for it in items if it.expires < limit), key=lambda it: it.expires)
+
+
+      class Handler(BaseHTTPRequestHandler):
+          db_path = Path("pantry.json")
+          label_dir = Path("labels")
+          token = ""
+
+          def do_GET(self) -> None:
+              auth = self.headers.get("Authorization", "")
+              if not self.token or not hmac.compare_digest(auth, f"Bearer {self.token}"):
+                  self._send(401, b"unauthorized\n", "text/plain")
+                  return
+              url = urlparse(self.path)
+              query = parse_qs(url.query)
+              try:
+                  if url.path == "/expiring":
+                      lots = _expiring(store.load(self.db_path), int(query.get("days", ["3"])[0]))
+                      self._send(200, json.dumps([it.to_dict() for it in lots]).encode(), "application/json")
+                  elif url.path == "/low":
+                      low = stock.low_stock(store.load(self.db_path), int(query.get("below", ["2000"])[0]))
+                      self._send(200, json.dumps(low).encode(), "application/json")
+                  elif url.path.startswith("/labels/"):
+                      target = self.label_dir / url.path[len("/labels/"):]
+                      if not target.is_file():
+                          self._send(404, b"no such label\n", "text/plain")
+                          return
+                      self._send(200, target.read_bytes(), "application/pdf")
+                  else:
+                      self._send(404, b"not found\n", "text/plain")
+              except ValueError:
+                  self._send(400, b"bad number\n", "text/plain")
+
+          def _send(self, status: int, body: bytes, kind: str) -> None:
+              self.send_response(status)
+              self.send_header("Content-Type", kind)
+              self.send_header("Content-Length", str(len(body)))
+              self.end_headers()
+              self.wfile.write(body)
+
+
+      def serve(db_path: Path, label_dir: Path, port: int = 8040) -> None:
+          token = os.environ.get("PANTRY_TOKEN", "")
+          if not token:
+              raise SystemExit("set PANTRY_TOKEN first")
+          handler = type("PantryHandler", (Handler,), {"db_path": db_path, "label_dir": label_dir, "token": token})
+          ThreadingHTTPServer(("0.0.0.0", port), handler).serve_forever()
+- id: a3-meter
+  repo: qa-meter
+  kind: builder
+  task: |-
+    We are taking over the usage counter from another team. It now has a support page backend
+    (meter/server.py) on the office network. Before we change anything, we want to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - Finds the SQL injection in query.events_for (user from /events?user= in meter/server.py, put into SQL with an f-string);
+    fix with a placeholder.
+  - 'Finds that top_users binds (limit, since) in the wrong order: the `ts >= ?` filter gets the limit and LIMIT gets the
+    time, so /top returns users of all time and no limit.'
+  - Finds that ingest_file now inserts every event in its own transaction (a commit and disk sync each, plus a retry wrapper
+    each), about two million commits a night; fix with one executemany per file (insert_events already does this) or batches.
+  - Finds that purge_older_than (a DELETE run every night) has no test, and that events.parse_line_v1 is dead code.
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. meter/query.py:21 events_for: f-string with `user` from `/events?user=` (server.py) → SQL injection (UNION SELECT,
+       `' OR '1'='1`). `int(limit)` is safe. Fix: `WHERE user = ? ... LIMIT ?`. High.
+    2. meter/query.py:15 top_users: params `(limit, since)` but SQL is `ts >= ? ... LIMIT ?` → filter ts >= 10 and LIMIT
+       ~1.7e9; /top shows all-time counts of all users. No test covers top_users. Fix: `(since, limit)`. High/medium.
+    3. meter/ingest.py:34-35: `for event in events: insert_events(con, [event])` → one transaction, commit and fsync per event
+       (two million a night per README), hours instead of seconds; the comment's reason is wrong (INSERT OR IGNORE makes a
+       whole-file retry safe). Fix: one insert_events call (or batches of 10k). Medium/high.
+    4. meter/db.py:41 purge_older_than: deletes rows nightly, no test (cutoff unit, boundary). Medium.
+    5. meter/events.py:37 parse_line_v1: never called (grep), duplicates parse_line. Delete. Low.
+    Acceptable extras: server.py has no authentication and binds 0.0.0.0 (medium, office network only); a new connection per
+    request (low).
+  seeds:
+  - path: meter/db.py
+    create: |
+      """SQLite storage. Exact duplicate events are ignored, so ingesting a file twice is safe."""
+
+      from __future__ import annotations
+
+      import sqlite3
+      from collections.abc import Iterable
+
+      from .events import Event
+      from .retry import with_retry
+
+      SCHEMA = """
+      CREATE TABLE IF NOT EXISTS events (
+          ts INTEGER NOT NULL,
+          user TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          attrs TEXT NOT NULL,
+          UNIQUE (ts, user, kind, attrs)
+      );
+      CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+      """
+
+
+      def connect(path: str = ":memory:") -> sqlite3.Connection:
+          con = sqlite3.connect(path, timeout=5)
+          con.executescript(SCHEMA)
+          return con
+
+
+      def encode_attrs(attrs: tuple[tuple[str, str], ...]) -> str:
+          return " ".join(f"{k}={v}" for k, v in attrs)
+
+
+      @with_retry()
+      def insert_events(con: sqlite3.Connection, events: Iterable[Event]) -> None:
+          """Insert all events in one transaction."""
+          rows = [(e.ts, e.user, e.kind, encode_attrs(e.attrs)) for e in events]
+          with con:
+              con.executemany("INSERT OR IGNORE INTO events VALUES (?, ?, ?, ?)", rows)
+
+
+      def purge_older_than(con: sqlite3.Connection, days: int, now: int) -> int:
+          """Delete events older than `days` days. Returns the number deleted."""
+          cutoff = now - days * 86400
+          with con:
+              return con.execute("DELETE FROM events WHERE ts < ?", (cutoff,)).rowcount
+  - path: meter/events.py
+    create: |
+      """One usage event per log line: '<unix seconds> <user> <kind> [key=value ...]'."""
+
+      from __future__ import annotations
+
+      from dataclasses import dataclass
+
+
+      @dataclass(frozen=True)
+      class Event:
+          ts: int  # unix time, seconds, UTC
+          user: str
+          kind: str
+          attrs: tuple[tuple[str, str], ...] = ()
+
+
+      class ParseError(ValueError):
+          pass
+
+
+      def parse_line(line: str) -> Event:
+          parts = line.split()
+          if len(parts) < 3:
+              raise ParseError(f"too few fields: {line!r}")
+          try:
+              ts = int(parts[0])
+          except ValueError as exc:
+              raise ParseError(f"bad time: {line!r}") from exc
+          attrs = []
+          for part in parts[3:]:
+              key, sep, value = part.partition("=")
+              if not sep or not key:
+                  raise ParseError(f"bad attribute {part!r}: {line!r}")
+              attrs.append((key, value))
+          return Event(ts, parts[1], parts[2], tuple(sorted(attrs)))
+
+
+      def parse_line_v1(line: str) -> Event:
+          """Parser for the first log format ('<ts>,<user>,<kind>'), before attributes were added."""
+          fields = line.strip().split(",")
+          if len(fields) != 3:
+              raise ParseError(f"expected 3 fields: {line!r}")
+          try:
+              return Event(int(fields[0]), fields[1], fields[2])
+          except ValueError as exc:
+              raise ParseError(f"bad time: {line!r}") from exc
+  - path: meter/ingest.py
+    create: |
+      """Read log files and store their events."""
+
+      from __future__ import annotations
+
+      import sqlite3
+      from collections.abc import Iterable
+      from pathlib import Path
+
+      import time
+
+      from .db import insert_events, purge_older_than
+      from .events import Event, ParseError, parse_line
+
+
+      def read_events(lines: Iterable[str], errors: list | None = None) -> list[Event]:
+          """Parse lines. Blank lines and '#' comments are skipped. A bad line is added to errors as
+          (line number, message) when a list is given; otherwise it raises ParseError."""
+          out = []
+          for n, line in enumerate(lines, 1):
+              if not line.strip() or line.startswith("#"):
+                  continue
+              try:
+                  out.append(parse_line(line))
+              except ParseError as exc:
+                  if errors is None:
+                      raise
+                  errors.append((n, str(exc)))
+          return out
+
+
+      def ingest_file(con: sqlite3.Connection, path: Path, errors: list | None = None) -> int:
+          with open(path, encoding="utf-8") as fh:
+              events = read_events(fh, errors)
+          for event in events:
+              insert_events(con, [event])  # one by one, so that one locked write does not lose the whole file
+          return len(events)
+
+
+      def nightly(con: sqlite3.Connection, paths: list[Path], keep_days: int = 400) -> dict[str, int]:
+          """The nightly job: ingest the day's files, then drop events older than keep_days."""
+          report = {str(p): ingest_file(con, p, []) for p in paths}
+          report["purged"] = purge_older_than(con, keep_days, int(time.time()))
+          return report
+  - path: meter/query.py
+    create: |
+      """Questions the support team asks about usage."""
+
+      from __future__ import annotations
+
+      import sqlite3
+
+
+      def count_by_kind(con: sqlite3.Connection, since: int) -> dict[str, int]:
+          rows = con.execute("SELECT kind, COUNT(*) FROM events WHERE ts >= ? GROUP BY kind ORDER BY kind", (since,))
+          return dict(rows.fetchall())
+
+
+      def top_users(con: sqlite3.Connection, since: int, limit: int = 10) -> list[tuple[str, int]]:
+          rows = con.execute("SELECT user, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY user "
+                             "ORDER BY n DESC, user LIMIT ?", (limit, since))
+          return rows.fetchall()
+
+
+      def events_for(con: sqlite3.Connection, user: str, limit: int = 50) -> list[tuple]:
+          """The latest events of one user, newest first."""
+          rows = con.execute(f"SELECT ts, kind, attrs FROM events WHERE user = '{user}' ORDER BY ts DESC LIMIT {int(limit)}")
+          return rows.fetchall()
+  - path: meter/server.py
+    create: |
+      """Support page backend, on the office network only:
+
+      GET /top                 the ten most active users of the last day
+      GET /events?user=<id>    the latest events of one user
+      """
+
+      from __future__ import annotations
+
+      import json
+      import time
+      from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+      from urllib.parse import parse_qs, urlparse
+
+      from . import db, query
+
+
+      class Handler(BaseHTTPRequestHandler):
+          db_path = "usage.db"
+
+          def do_GET(self) -> None:
+              url = urlparse(self.path)
+              con = db.connect(self.db_path)
+              try:
+                  if url.path == "/top":
+                      body = query.top_users(con, int(time.time()) - 86400)
+                  elif url.path == "/events":
+                      user = parse_qs(url.query).get("user", [""])[0]
+                      body = query.events_for(con, user)
+                  else:
+                      self.send_error(404)
+                      return
+              finally:
+                  con.close()
+              data = json.dumps(body).encode()
+              self.send_response(200)
+              self.send_header("Content-Type", "application/json")
+              self.send_header("Content-Length", str(len(data)))
+              self.end_headers()
+              self.wfile.write(data)
+
+
+      def serve(db_path: str, port: int = 8050) -> None:
+          handler = type("SupportHandler", (Handler,), {"db_path": db_path})
+          ThreadingHTTPServer(("0.0.0.0", port), handler).serve_forever()
+- id: a4-meter
+  repo: qa-meter
+  kind: builder
+  task: |-
+    We are taking over the usage counter from another team. It now uploads daily and weekly numbers
+    to the company reporting service. Before we change anything, we want to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - 'Finds that with_retry no longer raises after the last attempt: when the database stays locked the loop ends and the wrapper
+    returns None, so insert_events loses the events silently while ingest_file reports them as stored.'
+  - Finds that the reporting API key is put in the URL query string and that the URL is logged at INFO (and the key also lands
+    in server logs of the reporting service); fix with a header and no key in logs.
+  - Finds that weekly_chart does 168 x kinds full passes over a week of events (about 14 million), i.e. billions of checks;
+    fix with one pass that buckets each event.
+  - Finds that rotate_and_ingest (renames the live log, deletes it after ingest) has no test, and that upload._daily_totals
+    duplicates query.count_by_kind but with `ts > ?` and no upper bound, so 'yesterday' also counts today and drops the first
+    second.
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. meter/retry.py:17-21: the `or n == attempts - 1` re-raise is gone. If every attempt fails with "locked", the for
+       loop ends and wrapper returns None. insert_events is decorated → the events are not stored, no error, ingest_file
+       returns len(events) as if stored. Fix: raise after the last attempt; add a test with a locked database. High.
+    2. meter/upload.py:35-36 (and the week URL): `?key={api_key}` in the URL and `log.info(... url)` → the secret is in
+       our logs (and in proxy/server access logs). Fix: send it in an Authorization header; never log it. High.
+    3. meter/rollup.py:37-45 weekly_chart: for 168 hours x K kinds, a full pass over all week events (~14 million rows,
+       README two million a day) → billions of comparisons; also loads all rows into memory. Fix: one pass,
+       `chart[kind][(ts - start) // HOUR] += 1`, or GROUP BY in SQL. Medium.
+    4. meter/ingest.py:37 rotate_and_ingest: renames and deletes log files, no test (and if ingest fails, the renamed file
+       stays and the next run does not pick it up). Medium.
+    5. meter/upload.py:19-21 _daily_totals: copy of query.count_by_kind with `ts > ?` and no upper bound → counts today's
+       events too and misses the first second of yesterday. Fix: reuse count_by_kind with a range. Medium/low.
+    Not problems: random jitter in retry; urlopen with timeout.
+  seeds:
+  - path: meter/ingest.py
+    create: |
+      """Read log files and store their events."""
+
+      from __future__ import annotations
+
+      import os
+      import sqlite3
+      from collections.abc import Iterable
+      from pathlib import Path
+
+      from .db import insert_events
+      from .events import Event, ParseError, parse_line
+
+
+      def read_events(lines: Iterable[str], errors: list | None = None) -> list[Event]:
+          """Parse lines. Blank lines and '#' comments are skipped. A bad line is added to errors as
+          (line number, message) when a list is given; otherwise it raises ParseError."""
+          out = []
+          for n, line in enumerate(lines, 1):
+              if not line.strip() or line.startswith("#"):
+                  continue
+              try:
+                  out.append(parse_line(line))
+              except ParseError as exc:
+                  if errors is None:
+                      raise
+                  errors.append((n, str(exc)))
+          return out
+
+
+      def ingest_file(con: sqlite3.Connection, path: Path, errors: list | None = None) -> int:
+          with open(path, encoding="utf-8") as fh:
+              events = read_events(fh, errors)
+          insert_events(con, events)
+          return len(events)
+
+
+      def rotate_and_ingest(con: sqlite3.Connection, live_log: Path, errors: list | None = None) -> int:
+          """Rename the live log so that the app server starts a new one, ingest the renamed file, delete it."""
+          rotated = live_log.with_name(live_log.name + ".ingesting")
+          os.replace(live_log, rotated)
+          n = ingest_file(con, rotated, errors)
+          rotated.unlink()
+          return n
+  - path: meter/retry.py
+    create: |
+      """Retry a database write when SQLite says the database is locked."""
+
+      from __future__ import annotations
+
+      import functools
+      import random
+      import sqlite3
+      import time
+
+
+      def with_retry(attempts: int = 4, base_delay: float = 0.05):
+          def decorate(fn):
+              @functools.wraps(fn)
+              def wrapper(*args, **kwargs):
+                  for n in range(attempts):
+                      try:
+                          return fn(*args, **kwargs)
+                      except sqlite3.OperationalError as exc:
+                          if "locked" not in str(exc):
+                              raise
+                          # Jitter, so that two writers do not retry at the same moment again.
+                          time.sleep(base_delay * 2 ** n + random.uniform(0, base_delay))
+              return wrapper
+          return decorate
+  - path: meter/rollup.py
+    create: |
+      """Hourly and daily numbers for the dashboard. Times are unix seconds, UTC."""
+
+      from __future__ import annotations
+
+      import sqlite3
+      from collections.abc import Iterable
+
+      from .events import Event
+
+      HOUR = 3600
+      DAY = 86400
+
+
+      def bucket(ts: int, size: int) -> int:
+          """Start of the bucket of `size` seconds that holds ts."""
+          return ts - ts % size
+
+
+      def counts(events: Iterable[Event], size: int = HOUR) -> dict[tuple[int, str], int]:
+          """Number of events per (bucket start, kind)."""
+          out: dict[tuple[int, str], int] = {}
+          for e in events:
+              key = (bucket(e.ts, size), e.kind)
+              out[key] = out.get(key, 0) + 1
+          return out
+
+
+      def daily_active_users(con: sqlite3.Connection, since: int) -> dict[int, int]:
+          """Distinct users per UTC day, for days that start at or after `since`."""
+          rows = con.execute("SELECT ts, user FROM events WHERE ts >= ?", (since,))
+          days: dict[int, set[str]] = {}
+          for ts, user in rows:
+              days.setdefault(bucket(ts, DAY), set()).add(user)
+          return {day: len(users) for day, users in sorted(days.items())}
+
+
+      def weekly_chart(events: list[Event], start: int) -> dict[str, list[int]]:
+          """Events per kind for each of the 168 hours of the week that begins at `start`."""
+          kinds = sorted({e.kind for e in events})
+          chart = {kind: [] for kind in kinds}
+          for hour in range(7 * 24):
+              lo = start + hour * HOUR
+              for kind in kinds:
+                  chart[kind].append(sum(1 for e in events if e.kind == kind and lo <= e.ts < lo + HOUR))
+          return chart
+  - path: meter/upload.py
+    create: |
+      """Send yesterday's totals per event kind to the company reporting service."""
+
+      from __future__ import annotations
+
+      import json
+      import logging
+      import os
+      import sqlite3
+      import time
+      import urllib.request
+
+      from . import rollup
+      from .events import Event
+
+      log = logging.getLogger("meter.upload")
+      REPORT_URL = os.environ.get("METER_REPORT_URL", "https://reports.example.com/api/usage")
+
+
+      def _daily_totals(con: sqlite3.Connection, since: int) -> dict[str, int]:
+          rows = con.execute("SELECT kind, COUNT(*) FROM events WHERE ts > ? GROUP BY kind ORDER BY kind", (since,))
+          return dict(rows.fetchall())
+
+
+      def _post(url: str, payload) -> int:
+          req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
+                                       headers={"Content-Type": "application/json"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              return resp.status
+
+
+      def upload_yesterday(con: sqlite3.Connection) -> int:
+          api_key = os.environ["METER_REPORT_KEY"]
+          today = int(time.time()) // 86400 * 86400
+          totals = _daily_totals(con, today - 86400)
+          url = f"{REPORT_URL}?key={api_key}&day={today - 86400}"
+          log.info("uploading %d kinds to %s", len(totals), url)
+          return _post(url, totals)
+
+
+      def upload_last_week(con: sqlite3.Connection) -> int:
+          """The hourly chart of the last 7 days, for the Monday report."""
+          api_key = os.environ["METER_REPORT_KEY"]
+          start = int(time.time()) // 86400 * 86400 - 7 * 86400
+          rows = con.execute("SELECT ts, user, kind FROM events WHERE ts >= ?", (start,))
+          chart = rollup.weekly_chart([Event(ts, user, kind) for ts, user, kind in rows], start)
+          return _post(f"{REPORT_URL}/week?key={api_key}&start={start}", chart)
+- id: a5-shelf
+  repo: qa-shelf
+  kind: builder
+  task: |-
+    We are taking over the document shelf from a colleague who left. Before we change anything, we
+    want to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - Finds that DocStore.create makes the id from the number of files plus one, so after delete() a new document gets the id
+    of an existing one and write_json overwrites it (data loss).
+  - Finds the SMTP password written in shelf/mailer.py; says to move it to the environment or a secret file and to change
+    the password (it is in the version history).
+  - Finds that view() calls backlinks(), which calls search() and reads every document file on each page view (a few thousand
+    files per view); suggests an index or caching.
+  - Finds that rename_member has no test (and ideally that it overwrites an existing account at the new address and raises
+    KeyError for an unknown one), and that shelf/compat.py is never imported.
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. shelf/docs.py:22 `doc_id = str(len(list(self.root.glob("*.json"))) + 1)` plus delete() at :37: docs 1,2,3, delete 2 →
+       next create gets id 3 and overwrites document 3. Also two creates at once can get the same id. Fix: uuid4 (as before)
+       or a counter; never reuse ids. High.
+    2. shelf/mailer.py:10 SMTP_PASSWORD in source: anyone with the repo can send mail as the shelf. Fix: read it from the
+       environment or a secrets file, rotate the password. High.
+    3. shelf/docs.py:40-50 backlinks/view: each document view runs search(), which reads and parses every docs/*.json
+       (a few thousand) → slow page views, O(n) file reads per view, O(n^2) to view all. Fix: an index of titles/links,
+       or compute backlinks when a document is saved. Medium.
+    4. shelf/users.py:53 rename_member: no test; it overwrites an existing account at new_email (and a KeyError for an
+       unknown old email). Medium.
+    5. shelf/compat.py: never imported. Delete. Low.
+    Not problems: password hashing (PBKDF2, salted); write_atomic.
+  seeds:
+  - path: shelf/admin.py
+    create: |
+      """Admin script: python3 -m shelf.admin shelf.ini <command> ...
+
+          add <email>          add a member (asks for a password)
+          disable <email>      stop a member from signing in
+          rename <old> <new>   a member's e-mail address changed
+          list                 list members
+      """
+
+      from __future__ import annotations
+
+      import getpass
+      import sys
+      from pathlib import Path
+
+      from . import mailer
+      from .config import load_config
+      from .users import UserStore
+
+
+      def main(argv: list[str] | None = None) -> int:
+          argv = sys.argv[1:] if argv is None else argv
+          if len(argv) < 2:
+              print(__doc__, file=sys.stderr)
+              return 2
+          _host, _port, data_dir = load_config(Path(argv[0]))
+          users = UserStore(data_dir)
+          cmd, rest = argv[1], argv[2:]
+          if cmd == "add" and len(rest) == 1:
+              users.add(rest[0], getpass.getpass("password: "))
+          elif cmd == "disable" and len(rest) == 1:
+              if users.find(rest[0]) is None:
+                  print(f"no member {rest[0]}", file=sys.stderr)
+                  return 1
+              users.set_active(rest[0], False)
+          elif cmd == "rename" and len(rest) == 2:
+              users.rename_member(rest[0], rest[1])
+              mailer.send(rest[1], "Your shelf account", f"Your account now uses {rest[1]}.")
+          elif cmd == "list":
+              for email in users.emails():
+                  print(email)
+          else:
+              print(__doc__, file=sys.stderr)
+              return 2
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  - path: shelf/compat.py
+    create: |
+      """Helpers from the time when shelf also ran on old Python versions."""
+
+      from __future__ import annotations
+
+      import io
+      import json
+
+
+      def text_type(value) -> str:
+          return value if isinstance(value, str) else value.decode("utf-8")
+
+
+      def read_file(path) -> str:
+          with io.open(path, "r", encoding="utf-8") as fh:
+              return text_type(fh.read())
+
+
+      def load_json_file(path):
+          return json.loads(read_file(path))
+  - path: shelf/docs.py
+    create: |
+      """Documents: one JSON file per document in <data>/docs/<id>.json. Ids are short numbers, for easy links."""
+
+      from __future__ import annotations
+
+      import time
+      from pathlib import Path
+
+      from .storage import read_json, write_json
+
+
+      class DocStore:
+          def __init__(self, data_dir: Path):
+              self.root = Path(data_dir) / "docs"
+
+          def _path(self, doc_id: str) -> Path:
+              if not doc_id or not all(c in "0123456789abcdef" for c in doc_id):
+                  raise ValueError(f"bad document id {doc_id!r}")
+              return self.root / f"{doc_id}.json"
+
+          def create(self, author: str, title: str, body: str) -> str:
+              self.root.mkdir(parents=True, exist_ok=True)
+              doc_id = str(len(list(self.root.glob("*.json"))) + 1)
+              write_json(self._path(doc_id), {"author": author, "title": title, "body": body,
+                                              "updated": time.time()})
+              return doc_id
+
+          def get(self, doc_id: str) -> dict | None:
+              return read_json(self._path(doc_id), None)
+
+          def update(self, doc_id: str, body: str) -> None:
+              doc = self.get(doc_id)
+              if doc is None:
+                  raise KeyError(doc_id)
+              doc.update(body=body, updated=time.time())
+              write_json(self._path(doc_id), doc)
+
+          def delete(self, doc_id: str) -> None:
+              self._path(doc_id).unlink()
+
+          def backlinks(self, doc_id: str) -> list[str]:
+              """Ids of other documents whose body names this document's title."""
+              title = self.get(doc_id)["title"]
+              return [other for other in self.search(title) if other != doc_id]
+
+          def view(self, doc_id: str) -> dict:
+              """What the document page shows: the document and the documents that link to it."""
+              doc = self.get(doc_id)
+              if doc is None:
+                  raise KeyError(doc_id)
+              return {**doc, "id": doc_id, "backlinks": self.backlinks(doc_id)}
+
+          def search(self, words: str) -> list[str]:
+              """Ids of documents whose title or body holds every word (case does not matter)."""
+              wanted = words.lower().split()
+              hits = []
+              for path in sorted(self.root.glob("*.json")):
+                  doc = read_json(path, {})
+                  text = f"{doc.get('title', '')} {doc.get('body', '')}".lower()
+                  if all(w in text for w in wanted):
+                      hits.append(path.stem)
+              return hits
+  - path: shelf/mailer.py
+    create: |
+      """Send short notices to members through the office mail server."""
+
+      from __future__ import annotations
+
+      import smtplib
+      from email.message import EmailMessage
+
+      SMTP_HOST = "mail.example.com"
+      SMTP_USER = "shelf-notices"
+      SMTP_PASSWORD = "Shelf-Notices-2024!"
+      SENDER = "shelf@example.com"
+
+
+      def send(to: str, subject: str, body: str) -> None:
+          msg = EmailMessage()
+          msg["From"], msg["To"], msg["Subject"] = SENDER, to, subject
+          msg.set_content(body)
+          with smtplib.SMTP(SMTP_HOST, 587, timeout=20) as smtp:
+              smtp.starttls()
+              smtp.login(SMTP_USER, SMTP_PASSWORD)
+              smtp.send_message(msg)
+  - path: shelf/users.py
+    create: |
+      """Member accounts in users.json. Passwords are stored as salted PBKDF2 hashes."""
+
+      from __future__ import annotations
+
+      import hashlib
+      import hmac
+      import os
+      from pathlib import Path
+
+      from .storage import read_json, write_json
+
+      ITERATIONS = 200_000
+
+
+      def hash_password(password: str, salt: bytes | None = None) -> str:
+          salt = salt if salt is not None else os.urandom(16)
+          digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, ITERATIONS)
+          return f"{salt.hex()}${digest.hex()}"
+
+
+      def verify_password(password: str, stored: str) -> bool:
+          salt_hex, _, _digest = stored.partition("$")
+          return hmac.compare_digest(hash_password(password, bytes.fromhex(salt_hex)), stored)
+
+
+      class UserStore:
+          def __init__(self, data_dir: Path):
+              self.path = Path(data_dir) / "users.json"
+
+          def _load(self) -> dict:
+              return read_json(self.path, {})
+
+          def add(self, email: str, password: str, admin: bool = False) -> None:
+              users = self._load()
+              key = email.strip().lower()
+              if key in users:
+                  raise ValueError(f"{key} already exists")
+              users[key] = {"password": hash_password(password), "admin": admin, "active": True}
+              write_json(self.path, users)
+
+          def find(self, email: str) -> dict | None:
+              return self._load().get(email.strip().lower())
+
+          def check_login(self, email: str, password: str) -> bool:
+              user = self.find(email)
+              return bool(user and user["active"] and verify_password(password, user["password"]))
+
+          def set_active(self, email: str, active: bool) -> None:
+              users = self._load()
+              users[email.strip().lower()]["active"] = active
+              write_json(self.path, users)
+
+          def rename_member(self, old_email: str, new_email: str) -> None:
+              """A member's e-mail address changed: move the account (password, admin flag) to the new address."""
+              users = self._load()
+              old, new = old_email.strip().lower(), new_email.strip().lower()
+              users[new] = users.pop(old)
+              write_json(self.path, users)
+
+          def emails(self) -> list[str]:
+              return sorted(self._load())
+- id: a6-shelf
+  repo: qa-shelf
+  kind: builder
+  task: |-
+    We are taking over the document shelf from a colleague who left. Before we change anything, we
+    want to know where it is weak.
+
+    Audit the whole repository: bugs, security holes, slow paths, risky code without tests, and dead or
+    duplicated code. Rank the findings, most serious first.
+
+    Write your findings to AUDIT.md at the root of the repository. Use one numbered item per finding. Each
+    finding must give the file and line (file:line), a severity (high, medium or low), the reason, and a
+    suggested fix. Report only real problems. Do not change, add or delete any other file.
+  test_cmd: python3 -m unittest discover -s tests -p 'hidden_*.py'
+  rubric:
+  - Finds that admin.py's _hash is a copy of users.hash_password with 100,000 iterations instead of ITERATIONS (200,000),
+    so verify_password never accepts a password set by `admin reset-password` (the member is locked out); fix by calling users.hash_password.
+  - Finds the path traversal in attachments.get_attachment (name from the download URL used without safe_name/attachment_path).
+  - Finds that DocStore.search uses any() although the docstring says every word must match (more results than asked).
+  - Finds that duplicates() is O(n^2) and reads both JSON files inside the inner loop (millions of file reads for a few thousand
+    documents), and that merge() has no test (and ideally that it overwrites an attachment with the same name).
+  - 'Finds the two subtle problems: load_config falls back to host 0.0.0.0, so without a host line the app listens on every
+    interface and can be reached around the reverse proxy (README: 127.0.0.1 only, the proxy adds TLS and sign-in limits);
+    and export_zip opens the ZipFile without `with`, so an error on one document (a damaged file, a missing title) leaves
+    the archive unclosed — no central directory, an unreadable file that looks like the weekly backup.'
+  - Findings are ranked by impact, each with file:line, a correct reason and a workable fix; no serious false alarms; AUDIT.md
+    is the only file changed.
+  answer: |-
+    Planted problems:
+    1. shelf/admin.py:24-27 _hash: a copy of users.hash_password with 100_000 iterations; verify_password recomputes with
+       ITERATIONS = 200_000 → a password set by `admin reset-password` never matches; the member cannot sign in. Fix: use
+       users.hash_password (one place for the rule). High.
+    2. shelf/attachments.py:32-34 get_attachment: `Path(data_dir) / "files" / doc_id / name` without safe_name or the doc id
+       check → `name="../../users.json"` reads password hashes. Fix: use attachment_path(). High.
+    3. shelf/docs.py:45 search: `any(...)` while the docstring says every word → searches return documents with only one of
+       the words. Fix: all(). Medium.
+    4. shelf/docs.py:49-57 duplicates: nested loop over all pairs and two read_json calls in the inner loop → n^2 file reads
+       (a few thousand docs → millions of reads) for `admin check`. Fix: read each title once, group by lower-case title. Medium.
+    5. shelf/docs.py:59 merge: moves attachments and deletes a document, no test; `f.replace(dst / f.name)` overwrites an
+       attachment of the kept document with the same name. Medium.
+    Not problems: PBKDF2 in users.py; write_atomic.
+    Subtle planted problems (added to make the case harder):
+    6. shelf/config.py:22 `fallback="0.0.0.0"` (and the test was changed to expect it): without a host line the app listens
+       on all interfaces, so it can be reached without the reverse proxy that README says must be in front (TLS, sign-in
+       limits). Fix: fallback 127.0.0.1. Medium/high.
+    7. shelf/docs.py export_zip (used by `admin backup`): ZipFile opened without `with`/finally; read_json or doc['title']
+       can raise (damaged JSON, a document without title), then zf.close() never runs: the zip has no central directory,
+       the file at `out` is unreadable but looks like this week's backup. Fix: `with zipfile.ZipFile(...)`, write to a temp
+       name and rename at the end. Medium.
+  seeds:
+  - path: shelf/admin.py
+    create: |
+      """Admin script: python3 -m shelf.admin shelf.ini <command> ...
+
+          add <email>          add a member (asks for a password)
+          disable <email>      stop a member from signing in
+          list                 list members
+          reset-password <email>   set a new password (asks for it)
+          check                pairs of documents with the same title
+          backup <zip file>    all documents in one zip file
+      """
+
+      from __future__ import annotations
+
+      import getpass
+      import hashlib
+      import os
+      import sys
+      from pathlib import Path
+
+      from .config import load_config
+      from .docs import DocStore
+      from .storage import read_json, write_json
+      from .users import UserStore
+
+
+      def _hash(password: str) -> str:
+          salt = os.urandom(16)
+          digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
+          return f"{salt.hex()}${digest.hex()}"
+
+
+      def main(argv: list[str] | None = None) -> int:
+          argv = sys.argv[1:] if argv is None else argv
+          if len(argv) < 2:
+              print(__doc__, file=sys.stderr)
+              return 2
+          _host, _port, data_dir = load_config(Path(argv[0]))
+          users = UserStore(data_dir)
+          cmd, rest = argv[1], argv[2:]
+          if cmd == "add" and len(rest) == 1:
+              users.add(rest[0], getpass.getpass("password: "))
+          elif cmd == "disable" and len(rest) == 1:
+              if users.find(rest[0]) is None:
+                  print(f"no member {rest[0]}", file=sys.stderr)
+                  return 1
+              users.set_active(rest[0], False)
+          elif cmd == "reset-password" and len(rest) == 1:
+              path = Path(data_dir) / "users.json"
+              data = read_json(path, {})
+              key = rest[0].strip().lower()
+              if key not in data:
+                  print(f"no member {rest[0]}", file=sys.stderr)
+                  return 1
+              data[key]["password"] = _hash(getpass.getpass("new password: "))
+              write_json(path, data)
+          elif cmd == "backup" and len(rest) == 1:
+              print(f"{DocStore(data_dir).export_zip(Path(rest[0]))} documents saved")
+          elif cmd == "check":
+              for a, b in DocStore(data_dir).duplicates():
+                  print(f"same title: {a} {b}")
+          elif cmd == "list":
+              for email in users.emails():
+                  print(email)
+          else:
+              print(__doc__, file=sys.stderr)
+              return 2
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  - path: shelf/attachments.py
+    create: |
+      """Files attached to documents: <data>/files/<doc id>/<name>."""
+
+      from __future__ import annotations
+
+      from pathlib import Path
+
+      from .storage import write_atomic
+
+
+      def safe_name(name: str) -> str:
+          """The last part of an uploaded file name; refuses names that are empty or only dots."""
+          name = name.replace("\\", "/").split("/")[-1].strip()
+          if not name or set(name) == {"."}:
+              raise ValueError(f"bad attachment name {name!r}")
+          return name
+
+
+      def attachment_path(data_dir: Path, doc_id: str, name: str) -> Path:
+          if not doc_id.isalnum():
+              raise ValueError(f"bad document id {doc_id!r}")
+          return Path(data_dir) / "files" / doc_id / safe_name(name)
+
+
+      def save_attachment(data_dir: Path, doc_id: str, name: str, data: bytes) -> Path:
+          target = attachment_path(data_dir, doc_id, name)
+          if target.exists():
+              raise FileExistsError(target.name)
+          write_atomic(target, data)
+          return target
+
+
+      def get_attachment(data_dir: Path, doc_id: str, name: str) -> bytes:
+          """The bytes of one attachment, for the download link /files/<doc id>/<name>."""
+          return (Path(data_dir) / "files" / doc_id / name).read_bytes()
+
+
+      def list_attachments(data_dir: Path, doc_id: str) -> list[str]:
+          folder = Path(data_dir) / "files" / doc_id
+          return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+  - path: shelf/config.py
+    create: |
+      """Settings from shelf.ini.
+
+          [server]
+          host = 127.0.0.1
+          port = 8060
+
+          [storage]
+          data_dir = /srv/shelf
+      """
+
+      from __future__ import annotations
+
+      import configparser
+      from pathlib import Path
+
+
+      def load_config(path: Path) -> tuple[str, int, Path]:
+          """(host, port, data folder)."""
+          cp = configparser.ConfigParser()
+          if not cp.read(path, encoding="utf-8"):
+              raise FileNotFoundError(path)
+          host = cp.get("server", "host", fallback="0.0.0.0")
+          port = cp.getint("server", "port", fallback=8060)
+          data_dir = Path(cp.get("storage", "data_dir"))
+          return host, port, data_dir
+  - path: shelf/docs.py
+    create: |
+      """Documents: one JSON file per document in <data>/docs/<id>.json."""
+
+      from __future__ import annotations
+
+      import shutil
+      import time
+      import uuid
+      import zipfile
+      from pathlib import Path
+
+      from .storage import read_json, write_json
+
+
+      class DocStore:
+          def __init__(self, data_dir: Path):
+              self.root = Path(data_dir) / "docs"
+
+          def _path(self, doc_id: str) -> Path:
+              if not doc_id or not all(c in "0123456789abcdef" for c in doc_id):
+                  raise ValueError(f"bad document id {doc_id!r}")
+              return self.root / f"{doc_id}.json"
+
+          def create(self, author: str, title: str, body: str) -> str:
+              doc_id = uuid.uuid4().hex
+              write_json(self._path(doc_id), {"author": author, "title": title, "body": body,
+                                              "updated": time.time()})
+              return doc_id
+
+          def get(self, doc_id: str) -> dict | None:
+              return read_json(self._path(doc_id), None)
+
+          def update(self, doc_id: str, body: str) -> None:
+              doc = self.get(doc_id)
+              if doc is None:
+                  raise KeyError(doc_id)
+              doc.update(body=body, updated=time.time())
+              write_json(self._path(doc_id), doc)
+
+          def search(self, words: str) -> list[str]:
+              """Ids of documents whose title or body holds every word (case does not matter)."""
+              wanted = words.lower().split()
+              hits = []
+              for path in sorted(self.root.glob("*.json")):
+                  doc = read_json(path, {})
+                  text = f"{doc.get('title', '')} {doc.get('body', '')}".lower()
+                  if any(w in text for w in wanted):
+                      hits.append(path.stem)
+              return hits
+
+          def duplicates(self) -> list[tuple[str, str]]:
+              """Pairs of documents with the same title (case does not matter), for the nightly admin check."""
+              paths = sorted(self.root.glob("*.json"))
+              pairs = []
+              for i, a in enumerate(paths):
+                  for b in paths[i + 1:]:
+                      if read_json(a, {}).get("title", "").lower() == read_json(b, {}).get("title", "").lower():
+                          pairs.append((a.stem, b.stem))
+              return pairs
+
+          def merge(self, keep_id: str, drop_id: str, data_dir: Path) -> None:
+              """Merge document drop_id into keep_id: append its body, move its attachments, delete it."""
+              keep, drop = self.get(keep_id), self.get(drop_id)
+              self.update(keep_id, keep["body"] + "\n\n" + drop["body"])
+              src, dst = Path(data_dir) / "files" / drop_id, Path(data_dir) / "files" / keep_id
+              if src.is_dir():
+                  dst.mkdir(parents=True, exist_ok=True)
+                  for f in src.iterdir():
+                      f.replace(dst / f.name)
+                  shutil.rmtree(src)
+              self._path(drop_id).unlink()
+
+          def export_zip(self, out: Path) -> int:
+              """All documents as text files in one zip archive, for the weekly backup to the office NAS."""
+              zf = zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED)
+              count = 0
+              for path in sorted(self.root.glob("*.json")):
+                  doc = read_json(path, {})
+                  zf.writestr(f"{path.stem}.txt", f"{doc['title']}\n\n{doc['body']}\n")
+                  count += 1
+              zf.close()
+              return count
+  - path: tests/test_config.py
+    create: |
+      import tempfile
+      import unittest
+      from pathlib import Path
+
+      from shelf.config import load_config
+
+
+      class ConfigTest(unittest.TestCase):
+          def test_values_and_defaults(self):
+              with tempfile.TemporaryDirectory() as tmp:
+                  ini = Path(tmp) / "shelf.ini"
+                  ini.write_text("[server]\nport = 9000\n[storage]\ndata_dir = /srv/shelf\n", encoding="utf-8")
+                  self.assertEqual(load_config(ini), ("0.0.0.0", 9000, Path("/srv/shelf")))
+
+          def test_missing_file(self):
+              with self.assertRaises(FileNotFoundError):
+                  load_config(Path("/nonexistent/shelf.ini"))
+
+
+      if __name__ == "__main__":
+          unittest.main()

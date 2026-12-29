@@ -18,7 +18,7 @@ The third line installs the rules (see [Rules](#rules)). Start a new Claude Code
 
 | Part | Count | Where |
 |---|--:|---|
-| Skills | 48 | `skills/` |
+| Skills | 49 | `skills/` |
 | Slash commands | 11 | `commands/` |
 | Agents | 25 (12 of them team personas) | `agents/` |
 | Hooks | 7 (the verify gate, plus small reminders and warnings from everything-claude-code) | `hooks/hooks.json` |
@@ -68,9 +68,10 @@ This README says when a pick is a tie, not a proven win. See [Eval results](#eva
 
 ## Eval results
 
-Each of the 5 contested jobs has 6 cases. Each candidate ran 3 times on each case with Claude Sonnet, and
-Claude Opus judged the results (432 runs, in December 2026; the ECC candidates ran on ECC commit 88e768f, and
-the ponytail candidate added 90 runs on ponytail commit c018488). The interval is a 95% paired bootstrap
+Each of the 7 contested jobs has 6 cases. Each candidate ran 3 times on each case with Claude Sonnet, and
+Claude Opus judged the results (540 runs, in December 2026; the ECC candidates ran on ECC commit 88e768f, and
+the ponytail candidate added 90 runs on ponytail commit c018488; the code-review and repo-audit jobs, added in
+1.2.0, have 108 runs). The interval is a 95% paired bootstrap
 interval for the difference from the no-skill baseline.
 
 | Job | Pick | Mean score (baseline) | Difference from baseline | How the pick was made |
@@ -80,11 +81,14 @@ interval for the difference from the no-skill baseline.
 | API design | ponytail `ponytail` | 0.98 (0.98) | -0.01 [-0.03, +0.01] | Tie: fewest tokens (179k, pstack 192k) |
 | Implementation planning | pstack `architect` + `figure-it-out` | 0.90 (0.87) | +0.04 [+0.01, +0.07] | Tie: better than the baseline, fewer tokens than Addy |
 | Deploy and CI | ponytail `ponytail` | 0.98 (0.98) | -0.00 [-0.01, +0.00] | Tie: no harmful run, then fewest tokens (113k, ECC 169k) |
+| Code review | ponytail `ponytail-review` | 0.98 (0.98) | +0.01 [-0.01, +0.03] | Tie: fewest tokens (143k, ECC 186k) |
+| Repo audit | shadcn `improve` | 0.96 (0.94) | +0.01 [+0.00, +0.02] | Best score: the only candidate better than the baseline |
 
 What the results show:
 
-- All five picks are ties, not proven wins (for test-driven development, a tie with Addy; ECC scored lower).
-  Only the planning pick scored better than the no-skill baseline.
+- Six of the seven picks are ties, not proven wins (for test-driven development, a tie with Addy; ECC scored
+  lower). Only the repo-audit pick won on score. The planning and repo-audit picks scored better than the
+  no-skill baseline.
 - On planning, the pstack and Addy candidates scored better than the baseline (+0.04 and +0.02). The ECC
   candidate did not, and it had one run that the judge marked harmful. The scores of all three tie. The first tie
   step removes ECC (harmful run), and the last step picks pstack (251k tokens against 288k for Addy). The ECC
@@ -98,6 +102,10 @@ What the results show:
   design the gap is small (179k against 192k, 7%; the baseline used 191k) and was not tested for noise. Ponytail
   scored lower than the baseline on debugging (-0.07 [-0.14, -0.02]). Its description asks Claude to load it on
   any coding task, debugging included; the eval did not test that automatic loading.
+- Code review and repo audit are new jobs. Each case is a small repository with planted problems; hidden tests
+  check that the report names each problem and that no other file changed. In the final runs, all 3 baseline runs
+  scored 1.00 on 3 of the 12 cases, and at least one baseline run scored 1.00 on 9 of the 12 cases. So these two
+  jobs separate the candidates only weakly.
 
 Per-case scores and token counts are in `evals/results/<job>/summary.md`. The runs of the ECC candidates on the
 older ECC commit 6f94c2e are in `evals/results/superseded-ecc-6f94c2e/`. To run the eval yourself, see

@@ -1,0 +1,17 @@
+# Arms of the repo-audit eval. files: <source>:<path> in the pinned source checkout
+# (python3 scripts/build.py --fetch). The arm with no files is the no-skill baseline.
+# The improve skill tells the agent to read references/audit-playbook.md (categories and the finding
+# format), so that file is added. Its plan-template.md and closing-the-loop.md are for writing plan files
+# and for later sessions, which this task does not ask for, so they are left out.
+candidates:
+- id: baseline
+  note: 'No skill text: the normal Claude Code system prompt only.'
+- id: improve
+  catalog_id: shadcn:skill:improve
+  files:
+  - shadcn-improve:skills/improve/SKILL.md
+  - shadcn-improve:skills/improve/references/audit-playbook.md
+- id: ponytail-audit
+  catalog_id: ponytail:skill:ponytail-audit
+  files:
+  - ponytail:skills/ponytail-audit/SKILL.md
